@@ -1,1 +1,142 @@
 @AGENTS.md
+
+# Instructor Pro
+
+A local-first diary and teaching app for UK driving instructors: lesson scheduling,
+pupil management with syllabus progress, theory-test practice, and illustrated
+teaching guides. Built for a multi-instructor school, but every device holds its own
+data — there is no backend yet.
+
+## Stack
+
+Expo SDK 57 (React Native + TypeScript + expo-router), sources under `src/`.
+Data is on-device SQLite via `expo-sqlite`. Vector art uses `react-native-svg`;
+animation uses `react-native-reanimated` and the classic `Animated` API.
+
+Checks before committing:
+
+```bash
+npx tsc --noEmit && npx expo lint
+```
+
+## Layout
+
+- `src/app/` — routes. `(tabs)/` holds the five tabs (Schedule `index`, Students,
+  Theory, Help, Settings); `student/` and `lesson/` hold stack and modal screens,
+  including `lesson/recap` and `student/[id]/mock-test`.
+- `src/db/` — `schema.ts` (migrations + syllabus seed), `queries.ts` (**all** SQL),
+  `use-query.ts`, `settings.ts`, `backup.ts`, `sample-data.ts`, `types.ts`.
+- `src/components/` — shared UI; `ui/` holds the primitives (chip, select, date-input,
+  address-input, stepper, level-dots, road-progress, fab, passed-stamp).
+- `src/data/` — question banks and guide content.
+- `src/hooks/`, `src/lib/`, `src/constants/theme.ts` — settings/theme providers,
+  helpers (dates, alerts, links, backup IO), design tokens.
+
+## Data layer
+
+Schema is versioned with `PRAGMA user_version`. The runner in `schema.ts` stamps the
+version after **each** step and re-runs the idempotent `CREATE TABLE IF NOT EXISTS`
+steps every launch, so a database whose version was stamped ahead of its actual schema
+heals itself. Current version: **7**.
+
+Tables: `instructors`, `students`, `lessons`, `skills`, `skill_progress`, `settings`
+(key/value), `theory_attempts`, `lesson_recaps`, `mock_test_results`.
+
+To add a column or table, append a `migrateToV{n}` function and add it to the
+`migrations` array — never edit an existing migration, since shipped databases have
+already run it.
+
+All SQL lives in `queries.ts`. Screens read through `useQuery`, which refetches on
+focus so edits made elsewhere appear on return, and returns a `refresh` for local
+mutations. App-wide preferences come from `AppSettingsProvider` (`src/hooks/app-settings.tsx`),
+which loads once and shares them; Settings edits are staged as a draft and applied on Save.
+
+## Design system — "Signpost"
+
+The visual language is the British road. Tokens live in `src/constants/theme.ts` and
+everything themes through them, in both light and dark:
+
+- Grounds are asphalt (light `#EFF1F3`, dark `#121417`); cards are white "sign plates".
+- `tint` is motorway blue `#0057B8`, paired with the pale sign border `tintBorder`.
+- `success` is primary-route green `#00703C` — used for driving tests, passes, and
+  correct answers. `danger` is sign red.
+- `roadLine` / `roadDash` draw the dashed carriageway used by the schedule timeline
+  and the pupil progress bar.
+
+Recurring motifs: route-badge time chips, `››` chevrons before section headings, the
+`eyebrow` text style for the school name, and progress shown as a car driving a road
+towards a chequered flag.
+
+## Content policy — important
+
+The DVSA question bank is licensed, and its questions must not be reproduced here.
+Everything in `src/data/` is **original wording written for this app** over public
+facts from the Highway Code:
+
+- `theory-questions.ts` — 140 questions across the 14 official test categories.
+- `safety-questions.ts` — 21 "show me, tell me" vehicle-safety questions.
+- `driving-guides.ts` — teaching guides with original explanations.
+
+Road-sign artwork in `components/road-sign.tsx` is drawn from scratch as SVG (sign
+designs are published under the Open Government Licence, so accurate renditions are
+fine). Never paste text from DVSA or gov.uk, and never lightly reword it. If the
+official bank is ever licensed, it drops in as a replacement data file.
+
+In every bank, the correct option is index `0`; options are shuffled at quiz time.
+
+## Conventions
+
+- **Dates** are stored ISO (`YYYY-MM-DD`, sortable) and displayed UK-style via
+  `formatDateUK`. Times are minutes past midnight, formatted by `formatMinutes`
+  honouring the 12/24-hour setting.
+- **Alerts**: use the helpers in `src/lib/alert.ts` — `Alert.alert` is a no-op on
+  react-native-web.
+- **Navigation**: the bottom pill appears on every screen. Tab screens get it from the
+  tab group; other screens render `GlobalNavBar`. Both share styles in
+  `components/nav-bar.tsx`. Re-tapping the active tab resets that screen to its landing
+  view through `hooks/tab-reset.ts`.
+- **Tab icons** are generated alpha-mask PNGs in `assets/images/tabIcons/`, rendered in
+  template mode so they take the theme colour.
+
+## Running it locally
+
+Needs Node.js LTS. Then `npm install`, and:
+
+```bash
+npx expo start
+```
+
+Press `w` for web, or scan the QR code with Expo Go. `.claude/launch.json` starts the
+web dev server for tooling — note it currently hardcodes a Windows Node path
+(`C:\Program Files\nodejs`) inside a `cmd.exe` wrapper, so it needs adjusting on any
+machine where Node lives elsewhere, and rewriting entirely on macOS or Linux.
+
+Sample data: Settings → Data → "Add 10 sample students" (an instructor must exist
+first; "Erase all data" reseeds one called "Me"). On web, the database lives in the
+browser profile's origin-private filesystem, so a fresh browser context starts empty.
+Real data moves between devices through Settings → Data → backup export/import.
+
+## Constraints and gotchas
+
+- **Do not downgrade the `expo` pin.** The App Store build of Expo Go trails the SDK,
+  which tempts a downgrade to run on iPhone; pinning `expo` below the other SDK 57
+  packages breaks installs. The supported routes are Android Expo Go, the web preview,
+  or `eas go` / a development build with a paid Apple Developer account.
+- **React Compiler lint** rejects two common patterns: `useRef(new Animated.Value()).current`
+  (use `useState(() => new Animated.Value(...))`) and writing to a ref during render.
+  It also flags `setState` inside effects — adjust during render instead.
+- **Native vs web** split matters for backup IO (`lib/backup-io.ts` vs `.web.ts`) and
+  the tab bar (`app-tabs.tsx` vs `.web.tsx`). Check both when touching either.
+
+## Workflow
+
+The repo is `github.com/gazlappy/instructor-app`. Commits are pushed to `origin/main`
+as soon as they are made — treat "commit" as "commit and push". Verify changes by
+actually driving the app in the preview, not just by type-checking.
+
+## Roadmap
+
+Payments and invoicing on top of the block-booking price structures already in
+Settings; expanding the question and sign banks; an unsaved-changes prompt when leaving
+a dirty form; and eventually a sync backend so a school shares one diary — the schema is
+instructor-aware throughout for exactly that.
