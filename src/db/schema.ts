@@ -69,6 +69,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     migrateToV5,
     migrateToV6,
     migrateToV7,
+    migrateToV8,
   ];
   for (let v = version; v < migrations.length; v++) {
     await migrations[v](db);
@@ -91,6 +92,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     ['wrong_json', 'TEXT'],
   ]);
   await ensureColumns(db, 'lessons', [['cancellation_reason', 'TEXT']]);
+  await ensureSyncIds(db);
   await ensureColumns(db, 'students', [
     ['date_of_birth', 'TEXT'],
     ['licence_number', 'TEXT'],
@@ -261,6 +263,33 @@ async function migrateToV6(db: SQLiteDatabase): Promise<void> {
 /** Stores each attempt's wrong questions, so they can be reviewed later. */
 async function migrateToV7(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`ALTER TABLE theory_attempts ADD COLUMN wrong_json TEXT;`);
+}
+
+/** Tables whose rows sync to the cloud, so each needs an ID that is unique across devices. */
+const SYNCED_TABLES = ['instructors', 'students', 'lessons', 'skills', 'mock_test_results'] as const;
+
+/**
+ * Gives every synced row a random `uid`, now and on every future insert.
+ * Idempotent, so it doubles as a safety net on each launch.
+ */
+async function ensureSyncIds(db: SQLiteDatabase): Promise<void> {
+  for (const table of SYNCED_TABLES) {
+    await ensureColumns(db, table, [['uid', 'TEXT']]);
+    await db.execAsync(`
+      UPDATE ${table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_uid ON ${table}(uid);
+      CREATE TRIGGER IF NOT EXISTS ${table}_uid AFTER INSERT ON ${table}
+        WHEN NEW.uid IS NULL
+        BEGIN
+          UPDATE ${table} SET uid = lower(hex(randomblob(16))) WHERE rowid = NEW.rowid;
+        END;
+    `);
+  }
+}
+
+/** Cross-device IDs for cloud sync. */
+async function migrateToV8(db: SQLiteDatabase): Promise<void> {
+  await ensureSyncIds(db);
 }
 
 /** Wipes every user record (keeps the skills syllabus) and reseeds the starter instructor. */

@@ -37,10 +37,13 @@ npx tsc --noEmit && npx expo lint
 Schema is versioned with `PRAGMA user_version`. The runner in `schema.ts` stamps the
 version after **each** step and re-runs the idempotent `CREATE TABLE IF NOT EXISTS`
 steps every launch, so a database whose version was stamped ahead of its actual schema
-heals itself. Current version: **7**.
+heals itself. Current version: **8**.
 
 Tables: `instructors`, `students`, `lessons`, `skills`, `skill_progress`, `settings`
 (key/value), `theory_attempts`, `lesson_recaps`, `mock_test_results`.
+
+Synced tables (`instructors`, `students`, `lessons`, `skills`, `mock_test_results`) carry a
+random `uid`, filled by an insert trigger, so records stay unique across devices in the cloud.
 
 To add a column or table, append a `migrateToV{n}` function and add it to the
 `migrations` array — never edit an existing migration, since shipped databases have
@@ -133,6 +136,15 @@ Real data moves between devices through Settings → Data → backup export/impo
 The repo is `github.com/gazlappy/instructor-app`. Commits are pushed to `origin/main`
 as soon as they are made — treat "commit" as "commit and push". Verify changes by
 actually driving the app in the preview, not just by type-checking.
+
+## Cloud and pupil app (in progress)
+
+A view-only pupil web app (planned for `pupils.devilsdriving.com`) reads from Supabase.
+`supabase/schema.sql` defines the cloud tables and row-level security: instructors own their
+rows; a pupil reads only rows linked to the student whose `pupil_email` matches their sign-in.
+The instructor app will push one way (it stays the master copy); private instructor notes
+(`students.notes`, `lessons.notes`) are never synced. The instructor web app is live at
+`app.devilsdriving.com` (Netlify, private; DNS is managed in Wix).
 
 ## Roadmap
 
