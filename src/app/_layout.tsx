@@ -1,8 +1,14 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider } from 'expo-sqlite';
+import { useCallback, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { Chip } from '@/components/ui/chip';
+import { Spacing } from '@/constants/theme';
 import { DATABASE_NAME, migrateDb } from '@/db/schema';
 import { AppSettingsProvider, useAppColorScheme } from '@/hooks/app-settings';
 import { CloudSyncProvider } from '@/hooks/cloud-sync';
@@ -29,9 +35,39 @@ function ThemedNavigator() {
   );
 }
 
-export default function RootLayout() {
+/** Shown when the on-device database can't be opened, most often because another tab has it. */
+function DatabaseUnavailable({ error }: { error: Error }) {
+  const otherTab = /access handle|NoModificationAllowed|locked/i.test(error.message);
   return (
-    <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb}>
+    <ThemedView style={styles.unavailable}>
+      <View style={styles.unavailableCard}>
+        <ThemedText type="subtitle">
+          {otherTab ? 'Instructor Pro is open in another tab' : 'Couldn’t open your data'}
+        </ThemedText>
+        <ThemedText themeColor="textSecondary">
+          {otherTab
+            ? 'Your diary can only be open in one tab at a time. If you came here from a sign-in email, you’re now signed in, so switch back to your other tab. Otherwise, close the other tab and try again.'
+            : error.message}
+        </ThemedText>
+        <View style={styles.unavailableButtons}>
+          <Chip label="Try again" selected onPress={() => window.location.reload()} />
+        </View>
+      </View>
+    </ThemedView>
+  );
+}
+
+export default function RootLayout() {
+  const [dbError, setDbError] = useState<Error | null>(null);
+  // The provider reports the error during render, so defer the state update.
+  const onDbError = useCallback((error: Error) => {
+    queueMicrotask(() => setDbError((current) => current ?? error));
+  }, []);
+
+  if (dbError) return <DatabaseUnavailable error={dbError} />;
+
+  return (
+    <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb} onError={onDbError}>
       <AppSettingsProvider>
         <CloudSyncProvider>
           <ThemedNavigator />
@@ -40,3 +76,19 @@ export default function RootLayout() {
     </SQLiteProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  unavailable: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
+  unavailableCard: {
+    maxWidth: 480,
+    gap: Spacing.three,
+  },
+  unavailableButtons: {
+    flexDirection: 'row',
+  },
+});

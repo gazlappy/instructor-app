@@ -41,6 +41,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const lastPushed = useRef<string | null>(null);
   const running = useRef(false);
+  const rerun = useRef(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -54,7 +55,12 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const sync = useCallback(
     async (force: boolean) => {
       const ownerId = session?.user.id;
-      if (!ownerId || running.current) return;
+      if (!ownerId) return;
+      if (running.current) {
+        // Don't drop a request that arrives mid-upload: run again once it finishes.
+        if (force) rerun.current = true;
+        return;
+      }
       running.current = true;
       try {
         const snapshot = await buildSnapshot(db);
@@ -70,6 +76,10 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       } finally {
         running.current = false;
         setSyncing(false);
+        if (rerun.current) {
+          rerun.current = false;
+          void sync(true);
+        }
       }
     },
     [db, session]
