@@ -152,7 +152,9 @@ uploads only when it changed, deleting cloud rows that vanished locally. Only st
 `pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
 private instructor notes (`students.notes`, `lessons.notes`) are never synced. Sign-in is an
 emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
-delivers to project team members, so pupil sign-in needs custom SMTP. The instructor web app is live at
+delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
+`APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase
+through `lib/pupil-data.ts`, filtered by the signed-in email. The instructor web app is live at
 `app.devilsdriving.com` (Netlify, private; DNS is managed in Wix).
 
 ## Roadmap

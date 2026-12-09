@@ -9,6 +9,15 @@
         "set PATH=C:\\Program Files\\nodejs;%PATH% && npx expo start --web --port 8081"
       ],
       "port": 8081
+    },
+    {
+      "name": "pupil-web",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": [
+        "/c",
+        "set PATH=C:\\Program Files\\nodejs;%PATH% && set APP_VARIANT=pupil&& npx expo start --web --port 8082"
+      ],
+      "port": 8082
     }
   ]
 }
