@@ -139,7 +139,11 @@ actually driving the app in the preview, not just by type-checking.
 
 ## Cloud and pupil app (in progress)
 
-A view-only pupil web app (planned for `pupils.devilsdriving.com`) reads from Supabase.
+A view-only pupil web app (planned for `pupils.devilsdriving.com`) reads from Supabase:
+project `rqcpirygsctjngeozgtl` (London), URL `https://rqcpirygsctjngeozgtl.supabase.co`,
+publishable key `sb_publishable_xNlIOQBjaYpSyo7MM3j6DQ_59DuRp9Y` (safe to ship; never use or
+commit the secret/service-role key). Run `supabase/schema.sql` in the SQL editor after changing
+it — it is idempotent, and grants table access to signed-in users only.
 `supabase/schema.sql` defines the cloud tables and row-level security: instructors own their
 rows; a pupil reads only rows linked to the student whose `pupil_email` matches their sign-in.
 The instructor app will push one way (it stays the master copy); private instructor notes

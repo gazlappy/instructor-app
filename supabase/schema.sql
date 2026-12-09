@@ -198,3 +198,16 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
     student_uid in (select public.my_student_uids())
     and owner_id = (select s.owner_id from public.students s where s.uid = student_uid)
   );
+
+-- Signed-in users may reach the tables; the policies above decide which rows.
+-- Anonymous visitors get nothing.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.schools, public.instructors, public.students, public.lessons, public.skills,
+  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts
+  to authenticated;
+grant execute on function public.my_student_uids(), public.my_school_owner_ids() to authenticated;
+revoke all on
+  public.schools, public.instructors, public.students, public.lessons, public.skills,
+  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts
+  from anon;
