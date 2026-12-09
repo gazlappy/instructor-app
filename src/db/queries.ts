@@ -642,8 +642,10 @@ export async function getCloudSnapshotRows(db: SQLiteDatabase) {
       'SELECT id, uid, category, name, sort FROM skills'
     ),
     db.getAllAsync<Record<string, unknown>>(
-      `SELECT s.uid, i.uid AS instructor_uid, s.first_name, s.last_name, s.phone, s.email,
-              s.pickup_address, s.date_of_birth, s.licence_number, s.transmission,
+      // Contact and identity details stay on the device: the pupil site doesn't show them.
+      // Sending NULL (rather than leaving them out) clears copies uploaded before this change.
+      `SELECT s.uid, i.uid AS instructor_uid, s.first_name, s.last_name, NULL AS phone, NULL AS email,
+              NULL AS pickup_address, NULL AS date_of_birth, NULL AS licence_number, s.transmission,
               s.theory_passed, s.theory_test_date, s.test_date, s.test_centre, s.status, s.pupil_email
        FROM students s LEFT JOIN instructors i ON i.id = s.instructor_id
        WHERE ${invited}`

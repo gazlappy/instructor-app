@@ -1,3 +1,4 @@
 [build]
   command = "npx expo export -p web"
   publish = "dist"
+  ignore = "bash scripts/netlify-ignore.sh"

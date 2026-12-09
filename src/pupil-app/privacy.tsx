@@ -1,0 +1,103 @@
+import { Link, type Href } from 'expo-router';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+
+const SECTIONS: { heading: string; body: string[] }[] = [
+  {
+    heading: 'Who looks after your information',
+    body: [
+      'Devil’s Driving, your driving school, decides what is shared here and why. Questions about your information go to your instructor.',
+    ],
+  },
+  {
+    heading: 'What this site shows you',
+    body: [
+      'Your name, the email address you sign in with, your booked and past lessons (date, time, type, pickup point, and whether one was cancelled), your progress through the driving syllabus, the notes your instructor writes for you after a lesson, your mock test results, and your theory and practical test dates and centre.',
+      'Your phone number, home address, date of birth and licence number are not put online. Neither are the private notes your instructor keeps for themselves.',
+    ],
+  },
+  {
+    heading: 'Why we use it',
+    body: [
+      'So you can follow your own lessons and progress between lessons. We rely on our legitimate interest in teaching you to drive, and on the lessons you have agreed to take with us. Nothing here is used for marketing, and it is never sold.',
+    ],
+  },
+  {
+    heading: 'Who else handles it',
+    body: [
+      'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your sign-in emails, from Ireland. Netlify serves this website. Each handles your information only on our instructions, under their data processing terms.',
+      'Only you and your driving school can see your records. Other pupils cannot.',
+    ],
+  },
+  {
+    heading: 'How long we keep it',
+    body: [
+      'While you have access to this site. When your instructor removes your access, your lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself (just your email address) is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must.',
+    ],
+  },
+  {
+    heading: 'Your rights',
+    body: [
+      'You can ask to see the information we hold about you, have it corrected, or have it deleted, and you can object to how we use it. Ask your instructor and we will respond within one month.',
+      'If you are unhappy with how we have handled your information, you can complain to the Information Commissioner’s Office (ico.org.uk).',
+    ],
+  },
+  {
+    heading: 'Cookies',
+    body: [
+      'This site stores your sign-in in your browser so you stay signed in. It uses no advertising or tracking cookies.',
+    ],
+  },
+];
+
+export default function Privacy() {
+  return (
+    <ThemedView style={styles.screen}>
+      <SafeAreaView edges={['top']} style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.scroll}>
+          <Link href={'/' as Href}>
+            <ThemedText type="link">‹ Back</ThemedText>
+          </Link>
+          <ThemedText type="subtitle">Your privacy</ThemedText>
+          {SECTIONS.map((section) => (
+            <View key={section.heading} style={styles.section}>
+              <ThemedText type="smallBold">{section.heading}</ThemedText>
+              {section.body.map((paragraph) => (
+                <ThemedText key={paragraph} type="small" themeColor="textSecondary">
+                  {paragraph}
+                </ThemedText>
+              ))}
+            </View>
+          ))}
+          <ThemedText type="small" themeColor="textSecondary">
+            Last updated 9 December 2026.
+          </ThemedText>
+        </ScrollView>
+      </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+  },
+  safe: {
+    flex: 1,
+    maxWidth: MaxContentWidth,
+  },
+  scroll: {
+    padding: Spacing.three,
+    paddingTop: Spacing.five,
+    gap: Spacing.three,
+  },
+  section: {
+    gap: Spacing.one,
+  },
+});

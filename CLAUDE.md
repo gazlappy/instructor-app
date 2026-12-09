@@ -150,11 +150,17 @@ The instructor app pushes one way (it stays the master copy): `CloudSyncProvider
 (`hooks/cloud-sync.tsx`) builds a snapshot (`db/cloud-sync.ts`) every 20s while signed in and
 uploads only when it changed, deleting cloud rows that vanished locally. Only students with a
 `pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
-private instructor notes (`students.notes`, `lessons.notes`) are never synced. Sign-in is an
+private instructor notes (`students.notes`, `lessons.notes`) are never synced, nor are pupils'
+contact and identity details (phone, email, address, date of birth, licence number), which the
+query sends as NULL. The pupil site's privacy notice (`src/pupil-app/privacy.tsx`) describes exactly
+this — update it whenever what is synced changes. Sign-in is an
 emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
 delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
 `APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase
-through `lib/pupil-data.ts`, filtered by the signed-in email. The instructor web app is live at
+through `lib/pupil-data.ts`, filtered by the signed-in email. The pupil site is live and public at `pupils.devilsdriving.com` (second Netlify site
+`devils-driving-pupils`, env `APP_VARIANT=pupil`). Both sites build from `main`; `scripts/netlify-ignore.sh`
+skips a site's build when a push can't affect it, since every deploy costs Netlify credits.
+The instructor web app is live at
 `app.devilsdriving.com` (Netlify, private; DNS is managed in Wix).
 
 ## Roadmap

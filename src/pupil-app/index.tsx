@@ -1,4 +1,5 @@
 import { type Session } from '@supabase/supabase-js';
+import { Link, type Href } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,6 +25,16 @@ function SectionTitle({ label }: { label: string }) {
         {label}
       </ThemedText>
     </View>
+  );
+}
+
+function PrivacyLink() {
+  return (
+    <Link href={'/privacy' as Href}>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.underline}>
+        How we use your information
+      </ThemedText>
+    </Link>
   );
 }
 
@@ -81,6 +92,7 @@ function SignIn() {
           <View style={styles.row}>
             <Chip label={sending ? 'Sending…' : 'Email me a sign-in link'} selected onPress={send} />
           </View>
+          <PrivacyLink />
         </>
       )}
     </View>
@@ -252,6 +264,7 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
       <View style={[styles.row, styles.footer]}>
         <Chip label="Sign out" onPress={onSignOut} />
       </View>
+      <PrivacyLink />
     </>
   );
 }
@@ -355,6 +368,9 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     gap: Spacing.two,
+  },
+  underline: {
+    textDecorationLine: 'underline',
   },
   footer: {
     paddingTop: Spacing.four,
