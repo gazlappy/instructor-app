@@ -37,7 +37,7 @@ npx tsc --noEmit && npx expo lint
 Schema is versioned with `PRAGMA user_version`. The runner in `schema.ts` stamps the
 version after **each** step and re-runs the idempotent `CREATE TABLE IF NOT EXISTS`
 steps every launch, so a database whose version was stamped ahead of its actual schema
-heals itself. Current version: **8**.
+heals itself. Current version: **9**.
 
 Tables: `instructors`, `students`, `lessons`, `skills`, `skill_progress`, `settings`
 (key/value), `theory_attempts`, `lesson_recaps`, `mock_test_results`.
@@ -146,8 +146,13 @@ commit the secret/service-role key). Run `supabase/schema.sql` in the SQL editor
 it — it is idempotent, and grants table access to signed-in users only.
 `supabase/schema.sql` defines the cloud tables and row-level security: instructors own their
 rows; a pupil reads only rows linked to the student whose `pupil_email` matches their sign-in.
-The instructor app will push one way (it stays the master copy); private instructor notes
-(`students.notes`, `lessons.notes`) are never synced. The instructor web app is live at
+The instructor app pushes one way (it stays the master copy): `CloudSyncProvider`
+(`hooks/cloud-sync.tsx`) builds a snapshot (`db/cloud-sync.ts`) every 20s while signed in and
+uploads only when it changed, deleting cloud rows that vanished locally. Only students with a
+`pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
+private instructor notes (`students.notes`, `lessons.notes`) are never synced. Sign-in is an
+emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
+delivers to project team members, so pupil sign-in needs custom SMTP. The instructor web app is live at
 `app.devilsdriving.com` (Netlify, private; DNS is managed in Wix).
 
 ## Roadmap

@@ -1,7 +1,7 @@
 import { SymbolView } from 'expo-symbols';
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -29,11 +29,13 @@ import {
 import { INSTRUCTOR_COLORS, type Instructor, type LessonType } from '@/db/types';
 import { useQuery } from '@/db/use-query';
 import { useAppSettings } from '@/hooks/app-settings';
+import { useCloudSync } from '@/hooks/cloud-sync';
 import { useTabReset } from '@/hooks/tab-reset';
 import { useTheme } from '@/hooks/use-theme';
 import { confirmDestructive, showAlert } from '@/lib/alert';
 import { pickBackupFile, saveBackupFile } from '@/lib/backup-io';
 import { formatMinutes, todayKey } from '@/lib/dates';
+import { PUPIL_SITE_URL, sendSignInLink, supabase } from '@/lib/supabase';
 
 const DAY_START_OPTIONS = Array.from({ length: 17 }, (_, i) => 4 * 60 + i * 30); // 04:00–12:00
 const DAY_END_OPTIONS = Array.from({ length: 22 }, (_, i) => 13 * 60 + i * 30); // 13:00–23:30
@@ -640,6 +642,87 @@ function DataSection({ onErased }: { onErased: () => void }) {
   );
 }
 
+// --- pupil app & cloud ---
+
+function PupilAppSection() {
+  const { session, syncing, lastSyncedAt, error, syncNow } = useCloudSync();
+  const theme = useTheme();
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  const sendLink = async () => {
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      showAlert('Enter your email address', 'The sign-in link is sent there.');
+      return;
+    }
+    setSending(true);
+    const redirect = Platform.OS === 'web' ? window.location.origin : 'https://app.devilsdriving.com';
+    const failure = await sendSignInLink(email, redirect);
+    setSending(false);
+    if (failure) showAlert('Couldn’t send the link', failure);
+    else setSentTo(email.trim());
+  };
+
+  return (
+    <SettingsSection title="PUPIL APP">
+      <ThemedView type="backgroundElement" style={styles.editor}>
+        {session ? (
+          <>
+            <ThemedText type="small">Signed in as {session.user.email}</ThemedText>
+            <ThemedText type="small" themeColor={error ? 'danger' : 'textSecondary'}>
+              {error
+                ? `Last sync failed: ${error}`
+                : syncing
+                  ? 'Syncing…'
+                  : lastSyncedAt
+                    ? `Synced at ${lastSyncedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Waiting to sync…'}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Only pupils you invite (from their page) are uploaded, so they can see their lessons and
+              progress at {PUPIL_SITE_URL.replace('https://', '')}. Your private notes stay on this device.
+            </ThemedText>
+            <View style={styles.editorButtons}>
+              <Chip label="Sync now" selected onPress={syncNow} />
+              <Chip label="Sign out" onPress={() => supabase.auth.signOut()} />
+            </View>
+          </>
+        ) : sentTo ? (
+          <>
+            <ThemedText type="small">Check your inbox at {sentTo}.</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Open the link on this device to finish signing in.
+            </ThemedText>
+            <View style={styles.editorButtons}>
+              <Chip label="Use a different email" onPress={() => setSentTo(null)} />
+            </View>
+          </>
+        ) : (
+          <>
+            <ThemedText type="small" themeColor="textSecondary">
+              Sign in to share lessons and progress with the pupils you invite. You’ll get an email
+              with a sign-in link, so there’s no password.
+            </ThemedText>
+            <FormInput
+              placeholder="Your email"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{ backgroundColor: theme.background }}
+            />
+            <View style={styles.editorButtons}>
+              <Chip label={sending ? 'Sending…' : 'Email me a sign-in link'} selected onPress={sendLink} />
+            </View>
+          </>
+        )}
+      </ThemedView>
+    </SettingsSection>
+  );
+}
+
 // --- screen ---
 
 export default function SettingsScreen() {
@@ -675,6 +758,7 @@ export default function SettingsScreen() {
                 <SyllabusEditor />
               </SettingsSection>
               <InstructorsSection />
+              <PupilAppSection />
               <DataSection
                 onErased={async () => {
                   await reload();
@@ -686,7 +770,7 @@ export default function SettingsScreen() {
           </AccordionContext.Provider>
 
           <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-            Data is stored locally on this device.
+            Data is stored on this device. Only pupils you invite to the pupil app are uploaded.
           </ThemedText>
         </ScrollView>
         <SaveBar form={form} />

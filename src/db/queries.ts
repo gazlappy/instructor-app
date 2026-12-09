@@ -72,7 +72,7 @@ const STUDENT_SELECT = `
          s.date_of_birth AS dateOfBirth, s.licence_number AS licenceNumber, s.transmission,
          s.theory_passed AS theoryPassed, s.theory_test_date AS theoryTestDate,
          s.test_date AS testDate, s.test_centre AS testCentre, s.emergency_contact AS emergencyContact,
-         s.status, s.notes, i.name AS instructorName, i.color AS instructorColor
+         s.pupil_email AS pupilEmail, s.status, s.notes, i.name AS instructorName, i.color AS instructorColor
   FROM students s JOIN instructors i ON i.id = s.instructor_id`;
 
 export function listStudents(
@@ -624,4 +624,53 @@ export async function setSkillLevel(
     skillId,
     level
   );
+}
+
+// --- pupil app & cloud sync ---
+
+export async function setPupilEmail(db: SQLiteDatabase, studentId: number, email: string | null): Promise<void> {
+  await db.runAsync('UPDATE students SET pupil_email = ? WHERE id = ?', email, studentId);
+}
+
+/** Local rows the cloud mirrors. Only pupils invited to the pupil app (and their records) leave the device. */
+export async function getCloudSnapshotRows(db: SQLiteDatabase) {
+  const invited = "s.pupil_email IS NOT NULL AND s.pupil_email != ''";
+  const [school, instructors, skills, students, lessons, progress, recaps, mockTests] = await Promise.all([
+    db.getFirstAsync<{ value: string }>("SELECT value FROM settings WHERE key = 'schoolName'"),
+    db.getAllAsync<{ uid: string; name: string; color: string }>('SELECT uid, name, color FROM instructors'),
+    db.getAllAsync<{ id: number; uid: string; category: string; name: string; sort: number }>(
+      'SELECT id, uid, category, name, sort FROM skills'
+    ),
+    db.getAllAsync<Record<string, unknown>>(
+      `SELECT s.uid, i.uid AS instructor_uid, s.first_name, s.last_name, s.phone, s.email,
+              s.pickup_address, s.date_of_birth, s.licence_number, s.transmission,
+              s.theory_passed, s.theory_test_date, s.test_date, s.test_centre, s.status, s.pupil_email
+       FROM students s LEFT JOIN instructors i ON i.id = s.instructor_id
+       WHERE ${invited}`
+    ),
+    db.getAllAsync<Record<string, unknown>>(
+      `SELECT l.uid, s.uid AS student_uid, i.uid AS instructor_uid, l.date, l.start_minutes,
+              l.duration_minutes, l.type, l.pickup_location, l.status, l.cancellation_reason
+       FROM lessons l JOIN students s ON s.id = l.student_id
+       LEFT JOIN instructors i ON i.id = l.instructor_id
+       WHERE ${invited}`
+    ),
+    db.getAllAsync<Record<string, unknown>>(
+      `SELECT s.uid AS student_uid, k.uid AS skill_uid, p.level, p.updated_at
+       FROM skill_progress p JOIN students s ON s.id = p.student_id JOIN skills k ON k.id = p.skill_id
+       WHERE ${invited}`
+    ),
+    db.getAllAsync<{ lesson_uid: string; student_uid: string; note: string | null; skill_ids: string; created_at: string }>(
+      `SELECT l.uid AS lesson_uid, s.uid AS student_uid, r.note, r.skill_ids, r.created_at
+       FROM lesson_recaps r JOIN lessons l ON l.id = r.lesson_id JOIN students s ON s.id = l.student_id
+       WHERE ${invited}`
+    ),
+    db.getAllAsync<Record<string, unknown> & { faults_json: string }>(
+      `SELECT m.uid, s.uid AS student_uid, m.taken_at, m.result, m.driving_faults, m.serious_faults,
+              m.dangerous_faults, m.faults_json, m.notes
+       FROM mock_test_results m JOIN students s ON s.id = m.student_id
+       WHERE ${invited}`
+    ),
+  ]);
+  return { schoolName: school?.value ?? '', instructors, skills, students, lessons, progress, recaps, mockTests };
 }

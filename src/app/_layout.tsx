@@ -5,6 +5,7 @@ import { SQLiteProvider } from 'expo-sqlite';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { DATABASE_NAME, migrateDb } from '@/db/schema';
 import { AppSettingsProvider, useAppColorScheme } from '@/hooks/app-settings';
+import { CloudSyncProvider } from '@/hooks/cloud-sync';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -32,7 +33,9 @@ export default function RootLayout() {
   return (
     <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb}>
       <AppSettingsProvider>
-        <ThemedNavigator />
+        <CloudSyncProvider>
+          <ThemedNavigator />
+        </CloudSyncProvider>
       </AppSettingsProvider>
     </SQLiteProvider>
   );

@@ -70,6 +70,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     migrateToV6,
     migrateToV7,
     migrateToV8,
+    migrateToV9,
   ];
   for (let v = version; v < migrations.length; v++) {
     await migrations[v](db);
@@ -101,6 +102,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     ['theory_test_date', 'TEXT'],
     ['test_centre', 'TEXT'],
     ['emergency_contact', 'TEXT'],
+    ['pupil_email', 'TEXT'],
   ]);
 }
 
@@ -290,6 +292,11 @@ async function ensureSyncIds(db: SQLiteDatabase): Promise<void> {
 /** Cross-device IDs for cloud sync. */
 async function migrateToV8(db: SQLiteDatabase): Promise<void> {
   await ensureSyncIds(db);
+}
+
+/** The email a pupil signs in to the pupil app with; set when they are invited. */
+async function migrateToV9(db: SQLiteDatabase): Promise<void> {
+  await ensureColumns(db, 'students', [['pupil_email', 'TEXT']]);
 }
 
 /** Wipes every user record (keeps the skills syllabus) and reseeds the starter instructor. */

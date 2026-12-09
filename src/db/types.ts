@@ -28,6 +28,7 @@ export interface Student {
   testDate: string | null;
   testCentre: string | null;
   emergencyContact: string | null;
+  pupilEmail: string | null;
   status: StudentStatus;
   notes: string | null;
 }

@@ -5,6 +5,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { LessonCard } from '@/components/lesson-card';
 import { GlobalNavBar } from '@/components/nav-bar';
+import { PupilAppCard } from '@/components/pupil-app-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
@@ -83,7 +84,7 @@ export default function StudentDetailScreen() {
   const router = useRouter();
   const theme = useTheme();
 
-  const { data: student } = useQuery((db) => getStudent(db, studentId), [studentId]);
+  const { data: student, refresh: refreshStudent } = useQuery((db) => getStudent(db, studentId), [studentId]);
   const { data: progress, refresh: refreshProgress } = useQuery(
     (db) => getProgressForStudent(db, studentId),
     [studentId]
@@ -218,6 +219,9 @@ export default function StudentDetailScreen() {
             <ThemedText type="small">{student.notes}</ThemedText>
           </ThemedView>
         )}
+
+        <SectionTitle label="PUPIL APP" />
+        <PupilAppCard student={student} onChange={refreshStudent} />
 
         <SectionTitle
           label="UPCOMING LESSONS"
