@@ -17,7 +17,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { confirmDestructive } from '@/lib/alert';
 import { formatDateUK } from '@/lib/dates';
 
-const PASS_MARK = 0.86; // the real test needs 43/50
+export const PASS_MARK = 0.86; // the real test needs 43/50
 // Correct answers use the theme's primary-route green (theme.success).
 const SECONDS_PER_QUESTION = 68.4; // the real test allows 57 minutes for 50 questions
 
@@ -59,7 +59,7 @@ const TOPICS = [...new Set(THEORY_QUESTIONS.map((q) => q.category))].map((catego
 const MOCK_LENGTH = Math.min(50, THEORY_QUESTIONS.length);
 const MOCK_SECONDS = Math.round(MOCK_LENGTH * SECONDS_PER_QUESTION);
 
-const MODE_TITLES: Record<TheoryMode, string> = {
+export const MODE_TITLES: Record<TheoryMode, string> = {
   practice: 'Practice',
   topic: 'Topic practice',
   mock: 'Mock test',

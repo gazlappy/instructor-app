@@ -14,6 +14,8 @@ export interface Instructor {
 
 export interface Student {
   id: number;
+  /** Stable ID shared with the cloud copy of this pupil. */
+  uid: string;
   instructorId: number;
   firstName: string;
   lastName: string;

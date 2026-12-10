@@ -6,6 +6,9 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name: 'My Driving Lessons',
+    // Route types are generated for the instructor app only; letting the pupil
+    // dev server regenerate them would overwrite the instructor app's.
+    experiments: { ...config.experiments, typedRoutes: false },
     plugins: config.plugins.map((plugin) =>
       plugin === 'expo-router' ? ['expo-router', { root: './src/pupil-app' }] : plugin
     ),

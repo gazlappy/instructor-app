@@ -6,6 +6,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LessonCard } from '@/components/lesson-card';
 import { GlobalNavBar } from '@/components/nav-bar';
 import { PupilAppCard } from '@/components/pupil-app-card';
+import { PupilTheoryCard } from '@/components/pupil-theory-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
@@ -222,6 +223,13 @@ export default function StudentDetailScreen() {
 
         <SectionTitle label="PUPIL APP" />
         <PupilAppCard student={student} onChange={refreshStudent} />
+
+        {!!student.pupilEmail && (
+          <>
+            <SectionTitle label="THEORY PRACTICE IN THE PUPIL APP" />
+            <PupilTheoryCard studentUid={student.uid} />
+          </>
+        )}
 
         <SectionTitle
           label="UPCOMING LESSONS"

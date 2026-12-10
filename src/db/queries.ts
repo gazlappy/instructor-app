@@ -67,7 +67,7 @@ export async function setInstructorArchived(db: SQLiteDatabase, id: number, arch
 // --- students ---
 
 const STUDENT_SELECT = `
-  SELECT s.id, s.instructor_id AS instructorId, s.first_name AS firstName, s.last_name AS lastName,
+  SELECT s.id, s.uid, s.instructor_id AS instructorId, s.first_name AS firstName, s.last_name AS lastName,
          s.phone, s.email, s.pickup_address AS pickupAddress,
          s.date_of_birth AS dateOfBirth, s.licence_number AS licenceNumber, s.transmission,
          s.theory_passed AS theoryPassed, s.theory_test_date AS theoryTestDate,
