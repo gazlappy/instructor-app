@@ -1,20 +1,27 @@
-import { type Session } from '@supabase/supabase-js';
-import { Link, type Href } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PrivacyLink, PupilGate } from '@/components/pupil/gate';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
-import { FormInput } from '@/components/ui/form';
 import { RoadProgress } from '@/components/ui/road-progress';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { LESSON_TYPE_LABELS, MAX_SKILL_LEVEL, SKILL_LEVELS, type LessonType } from '@/db/types';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import {
+  LESSON_TYPE_LABELS,
+  MAX_SKILL_LEVEL,
+  SKILL_LEVELS,
+  STUDENT_STATUS_LABELS,
+  TRANSMISSION_LABELS,
+  type LessonType,
+  type StudentStatus,
+  type Transmission,
+} from '@/db/types';
+import { usePupilSession } from '@/hooks/pupil-session';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDateUK, formatTimeRange, shortDayTitle, todayKey } from '@/lib/dates';
-import { loadPupilData, type PupilData } from '@/lib/pupil-data';
-import { sendSignInLink, supabase } from '@/lib/supabase';
+import { type PupilData } from '@/lib/pupil-data';
 
 function SectionTitle({ label }: { label: string }) {
   const theme = useTheme();
@@ -28,76 +35,6 @@ function SectionTitle({ label }: { label: string }) {
   );
 }
 
-function PrivacyLink() {
-  return (
-    <Link href={'/privacy' as Href}>
-      <ThemedText type="small" themeColor="textSecondary" style={styles.underline}>
-        How we use your information
-      </ThemedText>
-    </Link>
-  );
-}
-
-function SignIn() {
-  const [email, setEmail] = useState('');
-  const [sentTo, setSentTo] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-
-  const send = async () => {
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setProblem('Enter the email address your instructor invited.');
-      return;
-    }
-    setSending(true);
-    const failure = await sendSignInLink(email, window.location.origin);
-    setSending(false);
-    if (failure) setProblem(`The sign-in email couldn’t be sent: ${failure}`);
-    else {
-      setProblem(null);
-      setSentTo(email.trim());
-    }
-  };
-
-  return (
-    <View style={styles.card}>
-      <ThemedText type="subtitle">My driving lessons</ThemedText>
-      {sentTo ? (
-        <>
-          <ThemedText>Check your inbox at {sentTo}.</ThemedText>
-          <ThemedText themeColor="textSecondary">
-            Tap the link in the email to sign in. It can take a minute to arrive, so check your spam
-            folder too.
-          </ThemedText>
-          <View style={styles.row}>
-            <Chip label="Use a different email" onPress={() => setSentTo(null)} />
-          </View>
-        </>
-      ) : (
-        <>
-          <ThemedText themeColor="textSecondary">
-            See your lessons and progress. Enter the email your instructor invited and we’ll send you
-            a sign-in link — no password needed.
-          </ThemedText>
-          <FormInput
-            placeholder="Your email"
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            onSubmitEditing={send}
-          />
-          {problem && <ThemedText themeColor="danger">{problem}</ThemedText>}
-          <View style={styles.row}>
-            <Chip label={sending ? 'Sending…' : 'Email me a sign-in link'} selected onPress={send} />
-          </View>
-          <PrivacyLink />
-        </>
-      )}
-    </View>
-  );
-}
 
 function LessonRow({ lesson }: { lesson: PupilData['lessons'][number] }) {
   const theme = useTheme();
@@ -145,10 +82,31 @@ function LevelBar({ level }: { level: number }) {
   );
 }
 
+function DetailRow({ label, value }: { label: string; value: string | null | undefined }) {
+  if (!value) return null;
+  return (
+    <View style={styles.detailRow}>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.detailLabel}>
+        {label}
+      </ThemedText>
+      <ThemedText type="small" style={styles.flex}>
+        {value}
+      </ThemedText>
+    </View>
+  );
+}
+
+const PAST_LESSONS_SHOWN = 10;
+
 function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void }) {
   const theme = useTheme();
   const today = todayKey();
+  const [showAllPast, setShowAllPast] = useState(false);
   const upcoming = data.lessons.filter((l) => l.date >= today && l.status === 'scheduled');
+  const past = data.lessons
+    .filter((l) => !(l.date >= today && l.status === 'scheduled'))
+    .reverse();
+  const student = data.student;
   const skillName = new Map(data.skills.map((s) => [s.uid, s.name]));
   const totalLevels = data.skills.reduce((sum, s) => sum + s.level, 0);
   const percent = data.skills.length
@@ -192,6 +150,20 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
         <ThemedText themeColor="textSecondary">Nothing booked yet.</ThemedText>
       ) : (
         upcoming.map((lesson) => <LessonRow key={lesson.uid} lesson={lesson} />)
+      )}
+
+      {past.length > 0 && (
+        <>
+          <SectionTitle label={`PAST LESSONS (${past.length})`} />
+          {(showAllPast ? past : past.slice(0, PAST_LESSONS_SHOWN)).map((lesson) => (
+            <LessonRow key={lesson.uid} lesson={lesson} />
+          ))}
+          {!showAllPast && past.length > PAST_LESSONS_SHOWN && (
+            <View style={styles.row}>
+              <Chip label={`Show all ${past.length}`} onPress={() => setShowAllPast(true)} />
+            </View>
+          )}
+        </>
       )}
 
       <SectionTitle label="ROAD TO TEST DAY" />
@@ -254,12 +226,60 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
                   {test.driving_faults} driving · {test.serious_faults} serious · {test.dangerous_faults}{' '}
                   dangerous
                 </ThemedText>
+                {(test.faults_json ?? [])
+                  .filter((f) => f.driving > 0 || f.serious || f.dangerous)
+                  .map((f) => (
+                    <ThemedText key={f.item} type="small">
+                      {f.item}:{' '}
+                      {[
+                        f.driving > 0 ? `${f.driving} driving` : null,
+                        f.serious ? 'serious' : null,
+                        f.dangerous ? 'dangerous' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </ThemedText>
+                  ))}
                 {!!test.notes && <ThemedText type="small">{test.notes}</ThemedText>}
               </ThemedView>
             );
           })}
         </>
       )}
+
+      <SectionTitle label="MY DETAILS" />
+      <ThemedView type="backgroundElement" style={styles.cardInner}>
+        <DetailRow label="Name" value={`${student.first_name} ${student.last_name}`.trim()} />
+        <DetailRow label="Signed in as" value={student.pupil_email} />
+        <DetailRow label="Phone" value={student.phone} />
+        <DetailRow label="Email" value={student.email} />
+        <DetailRow label="Pickup address" value={student.pickup_address} />
+        <DetailRow label="Date of birth" value={student.date_of_birth && formatDateUK(student.date_of_birth)} />
+        <DetailRow label="Licence number" value={student.licence_number} />
+        <DetailRow label="Car" value={TRANSMISSION_LABELS[student.transmission as Transmission] ?? student.transmission} />
+        <DetailRow label="Status" value={STUDENT_STATUS_LABELS[student.status as StudentStatus] ?? student.status} />
+        <DetailRow
+          label="Theory test"
+          value={
+            student.theory_passed
+              ? 'Passed'
+              : student.theory_test_date
+                ? `Booked for ${formatDateUK(student.theory_test_date)}`
+                : 'Not booked yet'
+          }
+        />
+        <DetailRow
+          label="Driving test"
+          value={
+            student.test_date
+              ? `${formatDateUK(student.test_date)}${student.test_centre ? ` at ${student.test_centre}` : ''}`
+              : 'Not booked yet'
+          }
+        />
+      </ThemedView>
+      <ThemedText type="small" themeColor="textSecondary">
+        Something wrong here? Tell your instructor and they’ll update it.
+      </ThemedText>
 
       <View style={[styles.row, styles.footer]}>
         <Chip label="Sign out" onPress={onSignOut} />
@@ -269,70 +289,17 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
   );
 }
 
+
 export default function PupilHome() {
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [data, setData] = useState<PupilData | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: result }) => setSession(result.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
-    return () => listener.subscription.unsubscribe();
-  }, []);
-
-  const email = session?.user.email ?? null;
-  const [loadedFor, setLoadedFor] = useState<string | null>(null);
-  if (email !== loadedFor) {
-    // Adjust during render: reset when the signed-in pupil changes.
-    setLoadedFor(email);
-    setData(undefined);
-    setError(null);
-  }
-
-  useEffect(() => {
-    if (!email) return;
-    let live = true;
-    loadPupilData(email)
-      .then((result) => live && setData(result))
-      .catch((e: Error) => live && setError(e.message));
-    return () => {
-      live = false;
-    };
-  }, [email]);
-
-  let content;
-  if (session === undefined || (session && data === undefined && !error)) {
-    content = <ActivityIndicator style={styles.spinner} />;
-  } else if (!session) {
-    content = <SignIn />;
-  } else if (error) {
-    content = (
-      <View style={styles.card}>
-        <ThemedText type="subtitle">Something went wrong</ThemedText>
-        <ThemedText themeColor="textSecondary">{error}</ThemedText>
-      </View>
-    );
-  } else if (!data) {
-    content = (
-      <View style={styles.card}>
-        <ThemedText type="subtitle">Not set up yet</ThemedText>
-        <ThemedText themeColor="textSecondary">
-          {email} hasn’t been invited by an instructor yet. Ask your instructor to invite this email
-          address, then sign in again.
-        </ThemedText>
-        <View style={styles.row}>
-          <Chip label="Sign out" onPress={() => supabase.auth.signOut()} />
-        </View>
-      </View>
-    );
-  } else {
-    content = <Dashboard data={data} onSignOut={() => supabase.auth.signOut()} />;
-  }
+  const { state, signOut } = usePupilSession();
+  if (state.status !== 'ready') return <PupilGate />;
 
   return (
     <ThemedView style={styles.screen}>
       <SafeAreaView edges={['top']} style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>{content}</ScrollView>
+        <ScrollView contentContainerStyle={styles.scroll}>
+          <Dashboard data={state.data} onSignOut={signOut} />
+        </ScrollView>
       </SafeAreaView>
     </ThemedView>
   );
@@ -351,6 +318,7 @@ const styles = StyleSheet.create({
   scroll: {
     padding: Spacing.three,
     paddingTop: Spacing.five,
+    paddingBottom: BottomTabInset + Spacing.six,
     gap: Spacing.three,
   },
   spinner: {
@@ -371,6 +339,13 @@ const styles = StyleSheet.create({
   },
   underline: {
     textDecorationLine: 'underline',
+  },
+  detailRow: {
+    flexDirection: 'row',
+    gap: Spacing.three,
+  },
+  detailLabel: {
+    width: 120,
   },
   footer: {
     paddingTop: Spacing.four,

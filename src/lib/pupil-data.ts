@@ -1,3 +1,6 @@
+import { type NewTheoryAttempt } from '@/components/theory-practice';
+import { type MockFaultEntry, type TheoryAttempt, type TheoryMode, type TheoryReviewItem } from '@/db/types';
+
 import { supabase } from './supabase';
 
 export interface PupilStudent {
@@ -6,6 +9,12 @@ export interface PupilStudent {
   instructor_uid: string | null;
   first_name: string;
   last_name: string;
+  phone: string | null;
+  email: string | null;
+  pickup_address: string | null;
+  date_of_birth: string | null;
+  licence_number: string | null;
+  pupil_email: string | null;
   transmission: string;
   theory_passed: boolean;
   theory_test_date: string | null;
@@ -48,6 +57,7 @@ export interface PupilMockTest {
   driving_faults: number;
   serious_faults: number;
   dangerous_faults: number;
+  faults_json: MockFaultEntry[] | null;
   notes: string | null;
 }
 
@@ -76,7 +86,7 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
     await supabase
       .from('students')
       .select(
-        'uid, owner_id, instructor_uid, first_name, last_name, transmission, theory_passed, theory_test_date, test_date, test_centre, status'
+        'uid, owner_id, instructor_uid, first_name, last_name, phone, email, pickup_address, date_of_birth, licence_number, pupil_email, transmission, theory_passed, theory_test_date, test_date, test_centre, status'
       )
       .ilike('pupil_email', email)
       .limit(1)
@@ -102,7 +112,7 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
       .order('created_at', { ascending: false }),
     supabase
       .from('mock_test_results')
-      .select('uid, taken_at, result, driving_faults, serious_faults, dangerous_faults, notes')
+      .select('uid, taken_at, result, driving_faults, serious_faults, dangerous_faults, faults_json, notes')
       .eq('student_uid', student.uid)
       .order('taken_at', { ascending: false }),
   ]);
@@ -129,4 +139,49 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
     })),
     mockTests: check(mockTests) as PupilMockTest[],
   };
+}
+
+/** The pupil's own theory practice, newest first, shaped like the instructor app's attempts. */
+export async function loadTheoryAttempts(studentUid: string): Promise<TheoryAttempt[]> {
+  const rows = check(
+    await supabase
+      .from('pupil_theory_attempts')
+      .select('score, total, mode, topic, wrong_json, taken_at')
+      .eq('student_uid', studentUid)
+      .order('taken_at', { ascending: false })
+      .limit(15)
+  ) as {
+    score: number;
+    total: number;
+    mode: TheoryMode;
+    topic: string | null;
+    wrong_json: TheoryReviewItem[] | null;
+    taken_at: string;
+  }[];
+  return rows.map((row, index) => ({
+    id: index,
+    studentId: null,
+    score: row.score,
+    total: row.total,
+    takenAt: row.taken_at,
+    mode: row.mode,
+    topic: row.topic,
+    wrong: row.wrong_json ?? [],
+    studentFirstName: null,
+    studentLastName: null,
+  }));
+}
+
+/** Saves a practice attempt against the pupil's record, under their school. */
+export async function saveTheoryAttempt(student: PupilStudent, attempt: NewTheoryAttempt): Promise<void> {
+  const { error } = await supabase.from('pupil_theory_attempts').insert({
+    owner_id: student.owner_id,
+    student_uid: student.uid,
+    score: attempt.score,
+    total: attempt.total,
+    mode: attempt.mode,
+    topic: attempt.topic,
+    wrong_json: attempt.wrong,
+  });
+  if (error) throw new Error(error.message);
 }

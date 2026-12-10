@@ -150,10 +150,12 @@ The instructor app pushes one way (it stays the master copy): `CloudSyncProvider
 (`hooks/cloud-sync.tsx`) builds a snapshot (`db/cloud-sync.ts`) every 20s while signed in and
 uploads only when it changed, deleting cloud rows that vanished locally. Only students with a
 `pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
-private instructor notes (`students.notes`, `lessons.notes`) are never synced, nor are pupils'
-contact and identity details (phone, email, address, date of birth, licence number), which the
-query sends as NULL. The pupil site's privacy notice (`src/pupil-app/privacy.tsx`) describes exactly
-this — update it whenever what is synced changes. Sign-in is an
+the whole pupil record is synced except the instructor's private notes (`students.notes`,
+`lessons.notes`) — pupils see everything about themselves, but never the diary or other pupils.
+The pupil site has My lessons, Theory (the shared `components/theory-practice.tsx`, saving to
+`pupil_theory_attempts`) and Help (the instructor app's screen, reused). Removing a pupil's access
+deletes their cloud rows, theory attempts included, on the next sync. The privacy notice
+(`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is an
 emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
 delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
 `APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase

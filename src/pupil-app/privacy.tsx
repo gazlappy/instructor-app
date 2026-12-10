@@ -16,27 +16,28 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'What this site shows you',
     body: [
-      'Your name, the email address you sign in with, your booked and past lessons (date, time, type, pickup point, and whether one was cancelled), your progress through the driving syllabus, the notes your instructor writes for you after a lesson, your mock test results, and your theory and practical test dates and centre.',
-      'Your phone number, home address, date of birth and licence number are not put online. Neither are the private notes your instructor keeps for themselves.',
+      'Everything your driving school holds about you as a pupil: your name and contact details, pickup address, date of birth, licence number, the email address you sign in with, your booked and past lessons (date, time, type, pickup point, and whether one was cancelled), your progress through the driving syllabus, the notes your instructor writes for you after a lesson, your mock test results, and your theory and practical test dates and centre.',
+      'When you practise for your theory test here, your scores and the questions you got wrong are saved to your record too.',
+      'The only things not shown are your instructor’s own diary and the private working notes they keep for themselves.',
     ],
   },
   {
     heading: 'Why we use it',
     body: [
-      'So you can follow your own lessons and progress between lessons. We rely on our legitimate interest in teaching you to drive, and on the lessons you have agreed to take with us. Nothing here is used for marketing, and it is never sold.',
+      'So you can see your own record, follow your lessons and progress, and practise between lessons. We rely on our legitimate interest in teaching you to drive, and on the lessons you have agreed to take with us. Nothing here is used for marketing, and it is never sold.',
     ],
   },
   {
     heading: 'Who else handles it',
     body: [
       'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your sign-in emails, from Ireland. Netlify serves this website. Each handles your information only on our instructions, under their data processing terms.',
-      'Only you and your driving school can see your records. Other pupils cannot.',
+      'Only you and your driving school can see your records. Other pupils cannot, and you cannot see theirs.',
     ],
   },
   {
     heading: 'How long we keep it',
     body: [
-      'While you have access to this site. When your instructor removes your access, your lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself (just your email address) is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must.',
+      'While you have access to this site. When your instructor removes your access, your record, lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself (just your email address) is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must.',
     ],
   },
   {
@@ -74,7 +75,7 @@ export default function Privacy() {
             </View>
           ))}
           <ThemedText type="small" themeColor="textSecondary">
-            Last updated 9 December 2026.
+            Last updated 10 December 2026.
           </ThemedText>
         </ScrollView>
       </SafeAreaView>

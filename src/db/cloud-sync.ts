@@ -114,4 +114,11 @@ export async function pushSnapshot(snapshot: CloudSnapshot, ownerId: string): Pr
       }
     }
   }
+
+  // Pupils write their own theory practice; it goes when their access does.
+  const invited = snapshot.students.map((s) => s.uid as string);
+  let cleanup = supabase.from('pupil_theory_attempts').delete().eq('owner_id', ownerId);
+  if (invited.length > 0) cleanup = cleanup.not('student_uid', 'in', `(${invited.join(',')})`);
+  const { error: cleanupError } = await cleanup;
+  if (cleanupError) throw new Error(`pupil_theory_attempts: ${cleanupError.message}`);
 }
