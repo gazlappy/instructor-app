@@ -30,7 +30,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'Who else handles it',
     body: [
-      'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your sign-in emails, from Ireland. Netlify serves this website. Each handles your information only on our instructions, under their data processing terms.',
+      'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your sign-in emails, from Ireland. Cloudflare serves this website. Each handles your information only on our instructions, under their data processing terms.',
       'Only you and your driving school can see your records. Other pupils cannot, and you cannot see theirs.',
     ],
   },
