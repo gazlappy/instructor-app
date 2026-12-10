@@ -159,11 +159,13 @@ deletes their cloud rows, theory attempts included, on the next sync. The privac
 emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
 delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
 `APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase
-through `lib/pupil-data.ts`, filtered by the signed-in email. The pupil site is live and public at `pupils.devilsdriving.com` (second Netlify site
-`devils-driving-pupils`, env `APP_VARIANT=pupil`). Both sites build from `main`; `scripts/netlify-ignore.sh`
-skips a site's build when a push can't affect it, since every deploy costs Netlify credits.
-The instructor web app is live at
-`app.devilsdriving.com` (Netlify, private; DNS is managed in Wix).
+through `lib/pupil-data.ts`, filtered by the signed-in email. Both sites are Cloudflare Pages projects that build `main` on every push
+(`npx expo export -p web` → `dist`): `devils-driving-pupils` (env `APP_VARIANT=pupil`) serves the public
+`pupils.devilsdriving.com`, and `instructor-pro` serves `app.devilsdriving.com`. `functions/_middleware.js`
+asks for a password on any project with the `SITE_PASSWORD` secret (only `instructor-pro`) and sets the
+cross-origin isolation headers expo-sqlite needs. DNS is managed in Wix: each subdomain is a CNAME to its
+`*.pages.dev` host. Keep the instructor app on `app.devilsdriving.com` — web data lives in the browser per origin.
+They moved from Netlify in December 2026, whose free plan forced a badge over the pupil nav bar.
 
 ## Roadmap
 
