@@ -6,6 +6,7 @@ import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { InstructorGate } from '@/components/auth/instructor-gate';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
@@ -24,7 +25,8 @@ function ThemedNavigator() {
   return (
     <ThemeProvider value={navigationTheme(colorScheme)}>
       <AnimatedSplashOverlay />
-      <Stack
+      <InstructorGate>
+        <Stack
         screenOptions={{
           // The website's ink header bar.
           headerStyle: { backgroundColor: Colors[colorScheme === 'dark' ? 'dark' : 'light'].nav },
@@ -39,7 +41,8 @@ function ThemedNavigator() {
         <Stack.Screen name="lesson/new" options={{ title: 'New lesson', presentation: 'modal' }} />
         <Stack.Screen name="lesson/[id]" options={{ title: 'Lesson', presentation: 'modal' }} />
         <Stack.Screen name="lesson/recap" options={{ title: 'Lesson recap', presentation: 'modal' }} />
-      </Stack>
+        </Stack>
+      </InstructorGate>
     </ThemeProvider>
   );
 }

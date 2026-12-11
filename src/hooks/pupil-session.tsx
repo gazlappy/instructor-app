@@ -1,12 +1,14 @@
 import { type Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { usePasswordRecovery } from '@/hooks/password-recovery';
 import { loadPupilData, type PupilData } from '@/lib/pupil-data';
 import { supabase } from '@/lib/supabase';
 
 export type PupilSessionState =
   | { status: 'loading' }
   | { status: 'signedOut' }
+  | { status: 'setPassword'; email: string; finish: () => void }
   | { status: 'notInvited'; email: string }
   | { status: 'error'; message: string }
   | { status: 'ready'; data: PupilData };
@@ -25,6 +27,7 @@ export function PupilSessionProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<PupilData | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const { recovering, finish } = usePasswordRecovery();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: result }) => setSession(result.session));
@@ -60,11 +63,12 @@ export function PupilSessionProvider({ children }: { children: ReactNode }) {
   const state: PupilSessionState = useMemo(() => {
     if (session === undefined) return { status: 'loading' };
     if (!session) return { status: 'signedOut' };
+    if (recovering) return { status: 'setPassword', email: email ?? '', finish };
     if (error) return { status: 'error', message: error };
     if (data === undefined) return { status: 'loading' };
     if (!data) return { status: 'notInvited', email: email ?? '' };
     return { status: 'ready', data };
-  }, [session, error, data, email]);
+  }, [session, error, data, email, recovering, finish]);
 
   const value = useMemo(() => ({ state, reload, signOut }), [state, reload, signOut]);
   return <PupilSessionContext.Provider value={value}>{children}</PupilSessionContext.Provider>;

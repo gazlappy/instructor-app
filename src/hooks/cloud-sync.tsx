@@ -29,6 +29,8 @@ const BACKUP_INTERVAL_MS = 60_000;
 
 interface CloudSyncValue {
   session: Session | null;
+  /** False until the stored sign-in has been read, so screens don't flash "signed out". */
+  sessionLoaded: boolean;
   syncing: boolean;
   lastSyncedAt: Date | null;
   error: string | null;
@@ -43,6 +45,7 @@ interface CloudSyncValue {
 
 const CloudSyncContext = createContext<CloudSyncValue>({
   session: null,
+  sessionLoaded: false,
   syncing: false,
   lastSyncedAt: null,
   error: null,
@@ -55,6 +58,7 @@ const CloudSyncContext = createContext<CloudSyncValue>({
 export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
   const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,9 +79,13 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    supabase.auth
+      .getSession()
+      .then(({ data }) => setSession(data.session))
+      .finally(() => setSessionLoaded(true));
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
+      setSessionLoaded(true);
       lastPushed.current = null;
       lastBackup.current = null;
       offerCheckedFor.current = null;
@@ -161,6 +169,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       session,
+      sessionLoaded,
       syncing,
       lastSyncedAt,
       error,
@@ -169,7 +178,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       restoreOffer,
       syncNow: () => sync(true),
     }),
-    [session, syncing, lastSyncedAt, error, lastBackedUpAt, deviceEmpty, restoreOffer, sync]
+    [session, sessionLoaded, syncing, lastSyncedAt, error, lastBackedUpAt, deviceEmpty, restoreOffer, sync]
   );
   return <CloudSyncContext.Provider value={value}>{children}</CloudSyncContext.Provider>;
 }

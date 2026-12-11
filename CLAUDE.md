@@ -168,9 +168,13 @@ Web data is browser storage, so it can vanish; the provider requests `navigator.
 The pupil site has My lessons, Theory (the shared `components/theory-practice.tsx`, saving to
 `pupil_theory_attempts`) and Help (the instructor app's screen, reused). Removing a pupil's access
 deletes their cloud rows, theory attempts included, on the next sync. The privacy notice
-(`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is an
-emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
-delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
+(`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is email
+and password (`components/auth/auth-form.tsx`, shared by both apps): pupils can create an account,
+the instructor app cannot; "Forgot password?" emails a reset link (implicit flow, so it works across
+browsers), and `OPENED_FOR_PASSWORD_RESET` / `usePasswordRecovery` then show a new-password form.
+The instructor app opens only when signed in (`InstructorGate`), but a sign-in merely *stored* on the
+device is enough, so the diary still opens offline. Account emails go through custom SMTP (Resend),
+since Supabase's built-in mailer only delivers to project team members. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
 `APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082; starting it rewrites `tsconfig.json`
 and deletes `expo-env.d.ts`, because typed routes are off for that variant — restore both with
 `git checkout -- tsconfig.json` and a fresh `expo-env.d.ts` before committing). It has no SQLite — it reads Supabase

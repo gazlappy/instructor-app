@@ -30,14 +30,14 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'Who else handles it',
     body: [
-      'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your sign-in emails, from Ireland. Cloudflare serves this website. Each handles your information only on our instructions, under their data processing terms.',
+      'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your account emails (confirming your address, resetting your password), from Ireland. Cloudflare serves this website. Each handles your information only on our instructions, under their data processing terms.',
       'Only you and your driving school can see your records. Other pupils cannot, and you cannot see theirs.',
     ],
   },
   {
     heading: 'How long we keep it',
     body: [
-      'While you have access to this site. When your instructor removes your access, your record, lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself (just your email address) is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must, with a private backup of them, including your instructor’s own notes, held by Supabase in London. Only the school can open that backup; it is kept for up to 90 days after each change.',
+      'While you have access to this site. When your instructor removes your access, your record, lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself — your email address and your password, stored only in scrambled form that nobody can read — is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must, with a private backup of them, including your instructor’s own notes, held by Supabase in London. Only the school can open that backup; it is kept for up to 90 days after each change.',
     ],
   },
   {

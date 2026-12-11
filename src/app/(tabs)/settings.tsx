@@ -2,7 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -37,7 +37,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { confirmDestructive, showAlert } from '@/lib/alert';
 import { pickBackupFile, saveBackupFile } from '@/lib/backup-io';
 import { formatMinutes, todayKey } from '@/lib/dates';
-import { PUPIL_SITE_URL, sendSignInLink, supabase } from '@/lib/supabase';
+import { PUPIL_SITE_URL, supabase } from '@/lib/supabase';
 
 const DAY_START_OPTIONS = Array.from({ length: 17 }, (_, i) => 4 * 60 + i * 30); // 04:00–12:00
 const DAY_END_OPTIONS = Array.from({ length: 22 }, (_, i) => 13 * 60 + i * 30); // 13:00–23:30
@@ -763,24 +763,7 @@ function BackupList({ onRestored }: { onRestored: () => void }) {
 
 function CloudSection({ onRestored }: { onRestored: () => void }) {
   const { session, syncing, lastSyncedAt, lastBackedUpAt, deviceEmpty, error, syncNow } = useCloudSync();
-  const theme = useTheme();
-  const [email, setEmail] = useState('');
-  const [sentTo, setSentTo] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
-  const sendLink = async () => {
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      showAlert('Enter your email address', 'The sign-in link is sent there.');
-      return;
-    }
-    setSending(true);
-    const redirect = Platform.OS === 'web' ? window.location.origin : 'https://app.devilsdriving.com';
-    const failure = await sendSignInLink(email, redirect);
-    setSending(false);
-    if (failure) showAlert('Couldn’t send the link', failure);
-    else setSentTo(email.trim());
-  };
 
   return (
     <SettingsSection title={CLOUD_SECTION}>
@@ -811,37 +794,18 @@ function CloudSection({ onRestored }: { onRestored: () => void }) {
             </View>
             <BackupList onRestored={onRestored} />
           </>
-        ) : sentTo ? (
-          <>
-            <ThemedText type="small">Check your inbox at {sentTo}.</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Open the link on this device to finish signing in.
-            </ThemedText>
-            <View style={styles.editorButtons}>
-              <Chip label="Use a different email" onPress={() => setSentTo(null)} />
-            </View>
-          </>
         ) : (
           <>
             <ThemedText type="small" themeColor="danger">
-              Your diary is not backed up.
+              Your diary is not backed up right now.
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Sign in to back up your whole diary to the cloud and to share lessons and progress
-              with the pupils you invite. You’ll get an email with a sign-in link, so there’s no
-              password.
+              This device is signed in, but the sign-in couldn’t be checked — usually because
+              there’s no connection. Backups carry on by themselves once it’s back. If they don’t,
+              sign in again (you’ll need a connection).
             </ThemedText>
-            <FormInput
-              placeholder="Your email"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={{ backgroundColor: theme.background }}
-            />
             <View style={styles.editorButtons}>
-              <Chip label={sending ? 'Sending…' : 'Email me a sign-in link'} selected onPress={sendLink} />
+              <Chip label="Sign in again" onPress={() => supabase.auth.signOut({ scope: 'local' })} />
             </View>
           </>
         )}
