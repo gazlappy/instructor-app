@@ -10,17 +10,33 @@ import {
   useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 
+import { createBackup } from '@/db/backup';
+import {
+  backupFingerprint,
+  backupHasRecords,
+  type CloudBackupInfo,
+  listBackups,
+  uploadBackup,
+} from '@/db/cloud-backup';
 import { buildSnapshot, pushSnapshot } from '@/db/cloud-sync';
 import { supabase } from '@/lib/supabase';
 
 const SYNC_INTERVAL_MS = 20_000;
+/** A changed diary is backed up at most this often (forced syncs back up at once). */
+const BACKUP_INTERVAL_MS = 60_000;
 
 interface CloudSyncValue {
   session: Session | null;
   syncing: boolean;
   lastSyncedAt: Date | null;
   error: string | null;
+  lastBackedUpAt: Date | null;
+  /** This device has no pupils or lessons, so nothing is uploaded or deleted from it. */
+  deviceEmpty: boolean;
+  /** The newest cloud backup with records, offered when this device is empty. */
+  restoreOffer: CloudBackupInfo | null;
   /** Uploads now, even if nothing changed since the last upload. */
   syncNow: () => Promise<void>;
 }
@@ -30,6 +46,9 @@ const CloudSyncContext = createContext<CloudSyncValue>({
   syncing: false,
   lastSyncedAt: null,
   error: null,
+  lastBackedUpAt: null,
+  deviceEmpty: false,
+  restoreOffer: null,
   syncNow: async () => {},
 });
 
@@ -39,15 +58,29 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastBackedUpAt, setLastBackedUpAt] = useState<Date | null>(null);
+  const [deviceEmpty, setDeviceEmpty] = useState(false);
+  const [restoreOffer, setRestoreOffer] = useState<CloudBackupInfo | null>(null);
   const lastPushed = useRef<string | null>(null);
+  const lastBackup = useRef<{ fingerprint: string; at: number } | null>(null);
+  const offerCheckedFor = useRef<string | null>(null);
   const running = useRef(false);
   const rerun = useRef(false);
+
+  useEffect(() => {
+    // Ask the browser not to evict the diary under storage pressure.
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+      void navigator.storage?.persist?.().catch(() => false);
+    }
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       lastPushed.current = null;
+      lastBackup.current = null;
+      offerCheckedFor.current = null;
     });
     return () => data.subscription.unsubscribe();
   }, []);
@@ -63,13 +96,43 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
       running.current = true;
       try {
+        const backup = await createBackup(db);
+        if (!backupHasRecords(backup)) {
+          // An empty device (new browser, cleared storage) must never overwrite the
+          // backups or delete the pupils' cloud records. Offer a restore instead.
+          setDeviceEmpty(true);
+          if (offerCheckedFor.current !== ownerId) {
+            const backups = await listBackups(ownerId);
+            offerCheckedFor.current = ownerId;
+            setRestoreOffer(backups.find((b) => b.studentCount + b.lessonCount > 0) ?? null);
+          }
+          setError(null);
+          return;
+        }
+        setDeviceEmpty(false);
+        setRestoreOffer(null);
+        offerCheckedFor.current = null;
+
         const snapshot = await buildSnapshot(db);
         const serialized = JSON.stringify(snapshot);
-        if (!force && serialized === lastPushed.current) return;
-        setSyncing(true);
-        await pushSnapshot(snapshot, ownerId);
-        lastPushed.current = serialized;
-        setLastSyncedAt(new Date());
+        if (force || serialized !== lastPushed.current) {
+          setSyncing(true);
+          await pushSnapshot(snapshot, ownerId);
+          lastPushed.current = serialized;
+          setLastSyncedAt(new Date());
+        }
+
+        const fingerprint = backupFingerprint(backup);
+        const previous = lastBackup.current;
+        if (
+          !previous ||
+          (fingerprint !== previous.fingerprint && (force || Date.now() - previous.at >= BACKUP_INTERVAL_MS))
+        ) {
+          setSyncing(true);
+          await uploadBackup(backup, ownerId);
+          lastBackup.current = { fingerprint, at: Date.now() };
+          setLastBackedUpAt(new Date());
+        }
         setError(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -96,8 +159,17 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   }, [session, sync]);
 
   const value = useMemo(
-    () => ({ session, syncing, lastSyncedAt, error, syncNow: () => sync(true) }),
-    [session, syncing, lastSyncedAt, error, sync]
+    () => ({
+      session,
+      syncing,
+      lastSyncedAt,
+      error,
+      lastBackedUpAt,
+      deviceEmpty,
+      restoreOffer,
+      syncNow: () => sync(true),
+    }),
+    [session, syncing, lastSyncedAt, error, lastBackedUpAt, deviceEmpty, restoreOffer, sync]
   );
   return <CloudSyncContext.Provider value={value}>{children}</CloudSyncContext.Provider>;
 }

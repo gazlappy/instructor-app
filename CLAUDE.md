@@ -152,6 +152,13 @@ uploads only when it changed, deleting cloud rows that vanished locally. Only st
 `pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
 the whole pupil record is synced except the instructor's private notes (`students.notes`,
 `lessons.notes`) — pupils see everything about themselves, but never the diary or other pupils.
+The same provider also backs up the **whole** device database (`createBackup`, notes included)
+to the owner-only `instructor_backups` table (`db/cloud-backup.ts`): within a minute of a change,
+into this hour's and today's slot; hourly slots are pruned after 48 hours, daily after 90 days.
+**An empty device (no students and no lessons) never uploads or deletes anything** — a cleared
+browser would otherwise wipe the cloud — and instead offers the newest backup to restore
+(Settings → Cloud backup, and a banner on the Schedule, which also nags while signed out).
+Web data is browser storage, so it can vanish; the provider requests `navigator.storage.persist()`.
 The pupil site has My lessons, Theory (the shared `components/theory-practice.tsx`, saving to
 `pupil_theory_attempts`) and Help (the instructor app's screen, reused). Removing a pupil's access
 deletes their cloud rows, theory attempts included, on the next sync. The privacy notice

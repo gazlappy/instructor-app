@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
@@ -13,6 +14,7 @@ import { FormInput } from '@/components/ui/form';
 import { Stepper } from '@/components/ui/stepper';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { createBackup, getSchemaVersion, restoreBackup, validateBackup } from '@/db/backup';
+import { type CloudBackupInfo, fetchBackup, listBackups } from '@/db/cloud-backup';
 import { createInstructor, listInstructors, setInstructorArchived, updateInstructor } from '@/db/queries';
 import { seedSampleStudents } from '@/db/sample-data';
 import { eraseAllData } from '@/db/schema';
@@ -642,14 +644,130 @@ function DataSection({ onErased }: { onErased: () => void }) {
   );
 }
 
-// --- pupil app & cloud ---
+// --- cloud backup & pupil app ---
 
-function PupilAppSection() {
-  const { session, syncing, lastSyncedAt, error, syncNow } = useCloudSync();
+const CLOUD_SECTION = 'CLOUD BACKUP & PUPIL APP';
+
+const formatSaved = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+const describeBackup = (b: CloudBackupInfo) =>
+  `${formatSaved(b.savedAt)} · ${b.studentCount} pupils, ${b.lessonCount} lessons`;
+
+/** Restores a cloud backup after confirming; shared by the offer card and the backup list. */
+function useCloudRestore(onRestored: () => void) {
+  const db = useSQLiteContext();
+  const { session, syncNow } = useCloudSync();
+  return (info: CloudBackupInfo) => {
+    const ownerId = session?.user.id;
+    if (!ownerId) return;
+    confirmDestructive(
+      'Restore this backup?',
+      `Everything on this device will be replaced with the backup from ${formatSaved(info.savedAt)} (${info.studentCount} pupils, ${info.lessonCount} lessons).`,
+      'Restore',
+      async () => {
+        try {
+          const backup = validateBackup(await fetchBackup(ownerId, info.slot), await getSchemaVersion(db));
+          await restoreBackup(db, backup);
+          onRestored();
+          await syncNow();
+          showAlert('Backup restored', `${info.studentCount} pupils, ${info.lessonCount} lessons`);
+        } catch (error) {
+          showAlert('Restore failed', error instanceof Error ? error.message : String(error));
+        }
+      }
+    );
+  };
+}
+
+/** Shown above the settings list when this device is empty but the cloud holds a backup. */
+function RestoreOfferCard({ onRestored }: { onRestored: () => void }) {
+  const { restoreOffer } = useCloudSync();
+  const restore = useCloudRestore(onRestored);
+  if (!restoreOffer) return null;
+  return (
+    <ThemedView type="backgroundElement" style={styles.editor}>
+      <ThemedText type="smallBold">Your diary is backed up in the cloud</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        This device is empty. The latest backup is from {describeBackup(restoreOffer)}. Nothing is
+        uploaded from this device until it has a diary again.
+      </ThemedText>
+      <View style={styles.editorButtons}>
+        <Chip label="Restore it" selected onPress={() => restore(restoreOffer)} />
+      </View>
+    </ThemedView>
+  );
+}
+
+function BackupList({ onRestored }: { onRestored: () => void }) {
+  const { session } = useCloudSync();
+  const restore = useCloudRestore(onRestored);
+  const [backups, setBackups] = useState<CloudBackupInfo[] | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const ownerId = session?.user.id;
+
+  const load = async () => {
+    if (!ownerId) return;
+    try {
+      setBackups(await listBackups(ownerId));
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  if (backups === null) {
+    return (
+      <View style={styles.editorButtons}>
+        <Chip label="Show saved backups" onPress={load} />
+        {loadError && (
+          <ThemedText type="small" themeColor="danger">
+            {loadError}
+          </ThemedText>
+        )}
+      </View>
+    );
+  }
+  const shown = showAll ? backups : backups.slice(0, 5);
+  return (
+    <View style={styles.backupList}>
+      {backups.length === 0 && (
+        <ThemedText type="small" themeColor="textSecondary">
+          No backups yet. The first one is saved within a minute of signing in.
+        </ThemedText>
+      )}
+      {shown.map((b) => (
+        <View key={b.slot} style={styles.backupRow}>
+          <ThemedText type="small" style={styles.backupLabel}>
+            {describeBackup(b)}
+          </ThemedText>
+          <Chip label="Restore" onPress={() => restore(b)} />
+        </View>
+      ))}
+      <View style={styles.editorButtons}>
+        {!showAll && backups.length > shown.length && (
+          <Chip label={`Show all ${backups.length}`} onPress={() => setShowAll(true)} />
+        )}
+        <Chip label="Refresh" onPress={load} />
+      </View>
+    </View>
+  );
+}
+
+function CloudSection({ onRestored }: { onRestored: () => void }) {
+  const { session, syncing, lastSyncedAt, lastBackedUpAt, deviceEmpty, error, syncNow } = useCloudSync();
   const theme = useTheme();
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
   const sendLink = async () => {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
@@ -665,28 +783,33 @@ function PupilAppSection() {
   };
 
   return (
-    <SettingsSection title="PUPIL APP">
+    <SettingsSection title={CLOUD_SECTION}>
       <ThemedView type="backgroundElement" style={styles.editor}>
         {session ? (
           <>
             <ThemedText type="small">Signed in as {session.user.email}</ThemedText>
             <ThemedText type="small" themeColor={error ? 'danger' : 'textSecondary'}>
               {error
-                ? `Last sync failed: ${error}`
-                : syncing
-                  ? 'Syncing…'
-                  : lastSyncedAt
-                    ? `Synced at ${lastSyncedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
-                    : 'Waiting to sync…'}
+                ? `Last backup failed: ${error}`
+                : deviceEmpty
+                  ? 'This device is empty, so nothing is uploaded from it.'
+                  : syncing
+                    ? 'Backing up…'
+                    : lastBackedUpAt || lastSyncedAt
+                      ? `Backed up at ${time((lastBackedUpAt ?? lastSyncedAt) as Date)}`
+                      : 'Waiting to back up…'}
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Only pupils you invite (from their page) are uploaded, so they can see their lessons and
-              progress at {PUPIL_SITE_URL.replace('https://', '')}. Your private notes stay on this device.
+              Your whole diary, private notes included, is backed up privately within a minute of
+              each change. Hourly copies are kept for two days and daily copies for 90 days. Pupils
+              you invite (from their page) can also see their own lessons and progress at{' '}
+              {PUPIL_SITE_URL.replace('https://', '')}, but never your notes or other pupils.
             </ThemedText>
             <View style={styles.editorButtons}>
-              <Chip label="Sync now" selected onPress={syncNow} />
+              <Chip label="Back up now" selected onPress={syncNow} />
               <Chip label="Sign out" onPress={() => supabase.auth.signOut()} />
             </View>
+            <BackupList onRestored={onRestored} />
           </>
         ) : sentTo ? (
           <>
@@ -700,9 +823,13 @@ function PupilAppSection() {
           </>
         ) : (
           <>
+            <ThemedText type="small" themeColor="danger">
+              Your diary is not backed up.
+            </ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Sign in to share lessons and progress with the pupils you invite. You’ll get an email
-              with a sign-in link, so there’s no password.
+              Sign in to back up your whole diary to the cloud and to share lessons and progress
+              with the pupils you invite. You’ll get an email with a sign-in link, so there’s no
+              password.
             </ThemedText>
             <FormInput
               placeholder="Your email"
@@ -731,6 +858,13 @@ export default function SettingsScreen() {
   // Bumped after "erase all data" to remount everything with fresh values.
   const [resetCount, setResetCount] = useState(0);
   const [openSection, setOpenSection] = useState<string | null>(null);
+  // Links such as the Schedule's backup banner can ask for a section to be opened.
+  const { open: requestedSection } = useLocalSearchParams<{ open?: string }>();
+  const [handledRequest, setHandledRequest] = useState<string | undefined>(undefined);
+  if (requestedSection !== handledRequest) {
+    setHandledRequest(requestedSection);
+    if (requestedSection) setOpenSection(requestedSection);
+  }
   const accordion = useMemo(
     () => ({
       open: openSection,
@@ -743,6 +877,13 @@ export default function SettingsScreen() {
   // Unsaved draft edits are kept — only the accordion resets.
   useTabReset('/settings', () => setOpenSection(null));
 
+  // After "erase all data" or a restore: reload settings and remount with fresh values.
+  const remount = async () => {
+    await reload();
+    form.onDiscard();
+    setResetCount((c) => c + 1);
+  };
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -751,6 +892,8 @@ export default function SettingsScreen() {
             Settings
           </ThemedText>
 
+          <RestoreOfferCard onRestored={remount} />
+
           <AccordionContext.Provider value={accordion}>
             <View key={resetCount} style={styles.sections}>
               <SettingsForm form={form} />
@@ -758,19 +901,14 @@ export default function SettingsScreen() {
                 <SyllabusEditor />
               </SettingsSection>
               <InstructorsSection />
-              <PupilAppSection />
-              <DataSection
-                onErased={async () => {
-                  await reload();
-                  form.onDiscard();
-                  setResetCount((c) => c + 1);
-                }}
-              />
+              <CloudSection onRestored={remount} />
+              <DataSection onErased={remount} />
             </View>
           </AccordionContext.Provider>
 
           <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-            Data is stored on this device. Only pupils you invite to the pupil app are uploaded.
+            Your diary is stored on this device. Sign in under Cloud backup to keep a private copy in
+            the cloud.
           </ThemedText>
         </ScrollView>
         <SaveBar form={form} />
@@ -796,6 +934,17 @@ const styles = StyleSheet.create({
   },
   title: {
     paddingTop: Spacing.three,
+  },
+  backupList: {
+    gap: Spacing.two,
+  },
+  backupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  backupLabel: {
+    flex: 1,
   },
   sections: {
     gap: Spacing.three,

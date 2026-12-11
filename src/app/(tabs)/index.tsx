@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BackupBanner } from '@/components/backup-banner';
 import { DayTimeline } from '@/components/day-timeline';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -142,6 +143,7 @@ export default function ScheduleScreen() {
         )}
 
         <ScrollView ref={timelineRef} contentContainerStyle={styles.list}>
+          <BackupBanner />
           <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
             Tap a free slot to book · tap a lesson to edit
           </ThemedText>

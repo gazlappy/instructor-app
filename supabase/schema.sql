@@ -6,7 +6,8 @@
 --   * a pupil reads only rows linked to the student whose `pupil_email` matches
 --     their signed-in email, and may add their own theory-practice attempts.
 --
--- Private instructor notes (students.notes, lessons.notes) are never synced.
+-- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
+-- tables; they exist in the cloud only inside instructor_backups, which pupils cannot read.
 -- Idempotent: safe to run again after edits.
 
 create table if not exists public.schools (
@@ -113,6 +114,20 @@ create table if not exists public.pupil_theory_attempts (
 );
 create index if not exists pupil_attempts_student_idx on public.pupil_theory_attempts (student_uid);
 
+-- Whole-device backups of the instructor app (every table, private notes included).
+-- One row per hourly and daily slot ('hour:2026-12-11T10', 'day:2026-12-11'); the app
+-- prunes old slots. Only the owner can read them: there is no pupil policy.
+create table if not exists public.instructor_backups (
+  owner_id uuid not null references auth.users on delete cascade,
+  slot text not null,
+  saved_at timestamptz not null default now(),
+  schema_version integer not null,
+  student_count integer not null,
+  lesson_count integer not null,
+  data jsonb not null,
+  primary key (owner_id, slot)
+);
+
 -- The student records belonging to the signed-in pupil. Security definer so the
 -- lookup itself is not blocked by the policies it is used in.
 create or replace function public.my_student_uids()
@@ -144,7 +159,8 @@ declare
 begin
   foreach t in array array[
     'schools', 'instructors', 'students', 'lessons', 'skills',
-    'skill_progress', 'lesson_recaps', 'mock_test_results', 'pupil_theory_attempts'
+    'skill_progress', 'lesson_recaps', 'mock_test_results', 'pupil_theory_attempts',
+    'instructor_backups'
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists owner_all on public.%I', t);
@@ -204,10 +220,12 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
-  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts
+  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,
+  public.instructor_backups
   to authenticated;
 grant execute on function public.my_student_uids(), public.my_school_owner_ids() to authenticated;
 revoke all on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
-  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts
+  public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,
+  public.instructor_backups
   from anon;
