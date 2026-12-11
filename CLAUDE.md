@@ -160,7 +160,8 @@ emailed link (implicit flow, so it works across browsers). Supabase's built-in m
 delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
 `APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase
 through `lib/pupil-data.ts`, filtered by the signed-in email. Both sites are Cloudflare Pages projects that build `main` on every push
-(`npx expo export -p web` → `dist`): `devils-driving-pupils` (env `APP_VARIANT=pupil`) serves the public
+(`npm run build:web` → `dist`; it moves package assets out of
+`dist/assets/node_modules`, which Pages never uploads): `devils-driving-pupils` (env `APP_VARIANT=pupil`) serves the public
 `pupils.devilsdriving.com`, and `instructor-pro` serves `app.devilsdriving.com`. `functions/_middleware.js`
 asks for a password on any project with the `SITE_PASSWORD` secret (only `instructor-pro`) and sets the
 cross-origin isolation headers expo-sqlite needs. DNS is managed in Wix: each subdomain is a CNAME to its
