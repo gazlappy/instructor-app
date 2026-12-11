@@ -54,21 +54,27 @@ focus so edits made elsewhere appear on return, and returns a `refresh` for loca
 mutations. App-wide preferences come from `AppSettingsProvider` (`src/hooks/app-settings.tsx`),
 which loads once and shares them; Settings edits are staged as a draft and applied on Save.
 
-## Design system — "Signpost"
+## Design system — Devils Driving brand
 
-The visual language is the British road. Tokens live in `src/constants/theme.ts` and
-everything themes through them, in both light and dark:
+Both apps match devilsdriving.com, whose source is `D:\Projects\Devils Driving\site`
+(`styles.css` holds the tokens). Tokens live in `src/constants/theme.ts` and everything
+themes through them, in both light and dark:
 
-- Grounds are asphalt (light `#EFF1F3`, dark `#121417`); cards are white "sign plates".
-- `tint` is motorway blue `#0057B8`, paired with the pale sign border `tintBorder`.
-- `success` is primary-route green `#00703C` — used for driving tests, passes, and
-  correct answers. `danger` is sign red.
-- `roadLine` / `roadDash` draw the dashed carriageway used by the schedule timeline
-  and the pupil progress bar.
-
-Recurring motifs: route-badge time chips, `››` chevrons before section headings, the
-`eyebrow` text style for the school name, and progress shown as a car driving a road
-towards a chequered flag.
+- `tint` is devil red `#D7191F`; grounds are warm off-white `#F6F4F2` (dark: ink `#141414`)
+  with white cards. `nav` / `navText` are the website's ink header: the bottom nav pill
+  (`NavPill` / `NavButtonFace` in `components/nav-bar.tsx`, shared by all three bars),
+  stack headers, and the pupil site's `BrandHeader`.
+- `danger` is the darker `#A50F14` so errors read apart from the brand red. `success`
+  stays green `#00703C` for passes and correct answers.
+- Fonts are the website's, bundled (`constants/fonts.ts`, loaded by both root layouts):
+  Archivo Black for `title` / `subtitle` and `DISPLAY_FONT`, Inter for everything else.
+  Each Inter weight is its own family, so `ThemedText` maps `fontWeight` to the family
+  (`withBrandFont`) — use `ThemedText`, not raw `Text`, or text falls back to the system font.
+- Section labels use the `eyebrow` type: red spaced capitals, as on the website.
+- `components/brand.tsx` has `BrandMark` (badge + "Devils **Driving**"), `BrandHeader`
+  and `Mascot` (the 3D devil render from `Devils Driving/mascot-3d/renders`, red ring).
+- Kept from before: `roadLine` / `roadDash` draw the dashed carriageway on the schedule
+  timeline and the progress bar, a car driving towards a chequered flag.
 
 ## Content policy — important
 
@@ -165,7 +171,9 @@ deletes their cloud rows, theory attempts included, on the next sync. The privac
 (`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is an
 emailed link (implicit flow, so it works across browsers). Supabase's built-in mailer only
 delivers to project team members, so pupil sign-in needs custom SMTP. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when
-`APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082). It has no SQLite — it reads Supabase
+`APP_VARIANT=pupil` (launch entry `pupil-web`, port 8082; starting it rewrites `tsconfig.json`
+and deletes `expo-env.d.ts`, because typed routes are off for that variant — restore both with
+`git checkout -- tsconfig.json` and a fresh `expo-env.d.ts` before committing). It has no SQLite — it reads Supabase
 through `lib/pupil-data.ts`, filtered by the signed-in email. Both sites are Cloudflare Pages projects that build `main` on every push
 (`npm run build:web` → `dist`; it moves package assets out of
 `dist/assets/node_modules`, which Pages never uploads): `devils-driving-pupils` (env `APP_VARIANT=pupil`) serves the public

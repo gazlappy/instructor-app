@@ -8,38 +8,43 @@ import '@/global.css';
 import { Platform } from 'react-native';
 
 /**
- * "Signpost" design system: the language of the British road.
- * Asphalt grounds, white sign-plate cards, motorway blue, and
- * primary-route green for driving tests.
+ * Devils Driving brand, matching devilsdriving.com (`Devils Driving/site/styles.css`):
+ * devil red on warm off-white and ink, Archivo Black headings over Inter text.
+ * Green stays for passes and correct answers; the road motifs (dashed carriageway,
+ * the car driving to a chequered flag) are kept in the new colours.
  */
 export const Colors = {
   light: {
-    text: '#16181D',
-    background: '#EFF1F3', // light asphalt
-    backgroundElement: '#FFFFFF', // sign plates
-    backgroundSelected: '#E1E5EA',
-    textSecondary: '#5A616D',
-    tint: '#0057B8', // motorway blue
-    tintBorder: '#CFE3FF', // pale sign border
+    text: '#1D1D1F',
+    background: '#F6F4F2', // website --bg-alt
+    backgroundElement: '#FFFFFF',
+    backgroundSelected: '#EFEAE5',
+    textSecondary: '#5F6368',
+    tint: '#D7191F', // devil red
+    tintBorder: '#F3C4C6',
     onTint: '#FFFFFF',
-    success: '#00703C', // primary-route green
-    danger: '#C1121C', // sign red
-    roadLine: '#D5D9DE',
+    success: '#00703C',
+    danger: '#A50F14', // website --red-dark, so errors read apart from brand red
+    roadLine: '#E6E1DC', // website --line
     roadDash: '#FFFFFF',
+    nav: '#141414', // the website header
+    navText: '#D9D9D9',
   },
   dark: {
-    text: '#ECEFF2',
-    background: '#121417', // night tarmac
-    backgroundElement: '#1C1F24',
-    backgroundSelected: '#2A2E35',
-    textSecondary: '#9AA1AC',
-    tint: '#4D9FFF',
-    tintBorder: '#1E3A5F',
+    text: '#F4F1EE',
+    background: '#141414', // website --ink
+    backgroundElement: '#212121',
+    backgroundSelected: '#2E2E2E',
+    textSecondary: '#A6A6A6',
+    tint: '#EF3B41',
+    tintBorder: '#5A1A1D',
     onTint: '#FFFFFF',
     success: '#2FA36B',
-    danger: '#E5484D',
-    roadLine: '#272B31',
-    roadDash: '#5A616D',
+    danger: '#FF7A7A',
+    roadLine: '#2A2A2A',
+    roadDash: '#5F5F5F',
+    nav: '#0A0A0A',
+    navText: '#D9D9D9',
   },
 } as const;
 

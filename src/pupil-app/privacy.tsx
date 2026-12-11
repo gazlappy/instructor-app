@@ -10,7 +10,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'Who looks after your information',
     body: [
-      'Devil’s Driving, your driving school, decides what is shared here and why. Questions about your information go to your instructor.',
+      'Devils Driving, your driving school, decides what is shared here and why. Questions about your information go to your instructor.',
     ],
   },
   {

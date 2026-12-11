@@ -86,7 +86,6 @@ export default function HelpScreen() {
               {guide.sections.map((section) => (
                 <ThemedView key={section.heading} type="backgroundElement" style={styles.guideCard}>
                   <View style={styles.headingRow}>
-                    <ThemedText style={[styles.chevrons, { color: theme.tint }]}>››</ThemedText>
                     <ThemedText type="smallBold" style={styles.flex}>
                       {section.heading}
                     </ThemedText>
@@ -164,11 +163,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  chevrons: {
-    fontWeight: '900',
-    fontSize: 15,
-    letterSpacing: -1,
   },
   pointRow: {
     flexDirection: 'row',

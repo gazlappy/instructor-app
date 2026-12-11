@@ -24,13 +24,9 @@ import { formatDateUK, formatTimeRange, shortDayTitle, todayKey } from '@/lib/da
 import { type PupilData } from '@/lib/pupil-data';
 
 function SectionTitle({ label }: { label: string }) {
-  const theme = useTheme();
   return (
     <View style={styles.sectionTitle}>
-      <ThemedText style={[styles.chevrons, { color: theme.tint }]}>››</ThemedText>
-      <ThemedText type="smallBold" themeColor="textSecondary">
-        {label}
-      </ThemedText>
+      <ThemedText type="eyebrow">{label}</ThemedText>
     </View>
   );
 }
@@ -358,12 +354,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingTop: Spacing.two,
-  },
-  chevrons: {
-    fontWeight: '900',
-    fontSize: 16,
-    lineHeight: 20,
-    letterSpacing: -1,
   },
   plate: {
     flexDirection: 'row',

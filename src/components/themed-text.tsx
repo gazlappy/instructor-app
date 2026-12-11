@@ -1,5 +1,6 @@
 import { Platform, StyleSheet, Text, type TextProps } from 'react-native';
 
+import { DISPLAY_FONT, withBrandFont } from '@/constants/fonts';
 import { Fonts, ThemeColor } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -22,7 +23,8 @@ export function ThemedText({ style, type = 'default', themeColor, ...rest }: The
 
   return (
     <Text
-      style={[
+      style={withBrandFont(
+        StyleSheet.flatten([
         { color: theme[themeColor ?? 'text'] },
         type === 'default' && styles.default,
         type === 'title' && styles.title,
@@ -33,8 +35,11 @@ export function ThemedText({ style, type = 'default', themeColor, ...rest }: The
         type === 'linkPrimary' && styles.linkPrimary,
         type === 'code' && styles.code,
         type === 'eyebrow' && styles.eyebrow,
+        type === 'linkPrimary' && { color: theme.tint },
+        type === 'eyebrow' && !themeColor && { color: theme.tint },
         style,
-      ]}
+        ])
+      )}
       {...rest}
     />
   );
@@ -57,16 +62,16 @@ const styles = StyleSheet.create({
     fontWeight: 500,
   },
   title: {
-    fontSize: 44,
-    fontWeight: 800,
+    fontFamily: DISPLAY_FONT,
+    fontSize: 42,
     lineHeight: 48,
-    letterSpacing: -0.8,
+    letterSpacing: -0.4,
   },
   subtitle: {
-    fontSize: 28,
-    lineHeight: 36,
-    fontWeight: 800,
-    letterSpacing: -0.4,
+    fontFamily: DISPLAY_FONT,
+    fontSize: 26,
+    lineHeight: 32,
+    letterSpacing: -0.2,
   },
   link: {
     lineHeight: 30,
@@ -75,13 +80,12 @@ const styles = StyleSheet.create({
   linkPrimary: {
     lineHeight: 30,
     fontSize: 14,
-    color: '#0057B8',
   },
   eyebrow: {
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
-    fontWeight: 800,
-    letterSpacing: 1.6,
+    fontWeight: 700,
+    letterSpacing: 1.7,
     textTransform: 'uppercase',
   },
   code: {

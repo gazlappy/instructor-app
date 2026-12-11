@@ -49,16 +49,12 @@ function ageFromDob(dob: string): number | null {
   return age;
 }
 
-/** Section label with road-chevron markers. */
+/** Section label in the website's red capitals. */
 function SectionTitle({ label, right }: { label: string; right?: React.ReactNode }) {
-  const theme = useTheme();
   return (
     <View style={styles.sectionHeader}>
       <View style={styles.sectionLabel}>
-        <ThemedText style={[styles.chevrons, { color: theme.tint }]}>››</ThemedText>
-        <ThemedText type="smallBold" themeColor="textSecondary">
-          {label}
-        </ThemedText>
+        <ThemedText type="eyebrow">{label}</ThemedText>
       </View>
       {right}
     </View>
@@ -439,12 +435,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  chevrons: {
-    fontWeight: '900',
-    fontSize: 16,
-    lineHeight: 20,
-    letterSpacing: -1,
   },
   list: {
     gap: Spacing.two,

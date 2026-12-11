@@ -6,11 +6,9 @@ import {
   TabTriggerSlotProps,
   TabListProps,
 } from 'expo-router/ui';
-import { Pressable, View } from 'react-native';
+import { Pressable } from 'react-native';
 
-import { navBarStyles } from './nav-bar';
-import { ThemedText } from './themed-text';
-import { ThemedView } from './themed-view';
+import { NavButtonFace, NavPill, navBarStyles } from './nav-bar';
 
 import { emitTabReset } from '@/hooks/tab-reset';
 
@@ -57,23 +55,11 @@ export function TabButton({
         if (isFocused) emitTabReset(route);
       }}
       style={({ pressed }) => pressed && navBarStyles.pressed}>
-      <ThemedView
-        type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
-        style={navBarStyles.button}>
-        <ThemedText type="small" themeColor={isFocused ? 'tint' : 'textSecondary'}>
-          {children}
-        </ThemedText>
-      </ThemedView>
+      <NavButtonFace label={children} active={Boolean(isFocused)} />
     </Pressable>
   );
 }
 
 export function CustomTabList(props: TabListProps) {
-  return (
-    <View {...props} style={navBarStyles.container}>
-      <ThemedView type="backgroundElement" style={navBarStyles.pill}>
-        {props.children}
-      </ThemedView>
-    </View>
-  );
+  return <NavPill>{props.children}</NavPill>;
 }

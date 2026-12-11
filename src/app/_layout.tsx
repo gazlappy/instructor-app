@@ -1,4 +1,5 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { useFonts } from 'expo-font';
+import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
@@ -8,7 +9,9 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
-import { Spacing } from '@/constants/theme';
+import { DISPLAY_FONT, FONT_ASSETS } from '@/constants/fonts';
+import { navigationTheme } from '@/constants/navigation-theme';
+import { Colors, Spacing } from '@/constants/theme';
 import { DATABASE_NAME, migrateDb } from '@/db/schema';
 import { AppSettingsProvider, useAppColorScheme } from '@/hooks/app-settings';
 import { CloudSyncProvider } from '@/hooks/cloud-sync';
@@ -19,9 +22,15 @@ function ThemedNavigator() {
   const colorScheme = useAppColorScheme();
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={navigationTheme(colorScheme)}>
       <AnimatedSplashOverlay />
-      <Stack>
+      <Stack
+        screenOptions={{
+          // The website's ink header bar.
+          headerStyle: { backgroundColor: Colors[colorScheme === 'dark' ? 'dark' : 'light'].nav },
+          headerTintColor: '#FFFFFF',
+          headerTitleStyle: { fontFamily: DISPLAY_FONT },
+        }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="student/new" options={{ title: 'New student', presentation: 'modal' }} />
         <Stack.Screen name="student/[id]/index" options={{ title: 'Student' }} />
@@ -58,12 +67,14 @@ function DatabaseUnavailable({ error }: { error: Error }) {
 }
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts(FONT_ASSETS);
   const [dbError, setDbError] = useState<Error | null>(null);
   // The provider reports the error during render, so defer the state update.
   const onDbError = useCallback((error: Error) => {
     queueMicrotask(() => setDbError((current) => current ?? error));
   }, []);
 
+  if (!fontsLoaded && !fontError) return null;
   if (dbError) return <DatabaseUnavailable error={dbError} />;
 
   return (

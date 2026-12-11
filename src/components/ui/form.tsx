@@ -73,6 +73,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.three,
     fontSize: 16,
+    fontFamily: 'Inter_500Medium',
   },
   multiline: {
     minHeight: 88,

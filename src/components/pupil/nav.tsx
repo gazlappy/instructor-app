@@ -1,9 +1,5 @@
 import { usePathname, useRouter, type Href } from 'expo-router';
-import { Pressable, View } from 'react-native';
-
-import { navBarStyles } from '@/components/nav-bar';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { NavButton, NavPill } from '@/components/nav-bar';
 import { usePupilSession } from '@/hooks/pupil-session';
 import { emitTabReset } from '@/hooks/tab-reset';
 
@@ -21,29 +17,21 @@ export function PupilNavBar() {
   if (state.status !== 'ready' || pathname === '/privacy') return null;
 
   return (
-    <View style={navBarStyles.container} pointerEvents="box-none">
-      <ThemedView type="backgroundElement" style={navBarStyles.pill}>
-        {PUPIL_NAV.map((item) => {
-          const active = pathname === item.href;
-          return (
-            <Pressable
-              key={item.href}
-              onPress={() => {
-                router.navigate(item.href as Href);
-                if (active) emitTabReset(item.href);
-              }}
-              style={({ pressed }) => pressed && navBarStyles.pressed}>
-              <ThemedView
-                type={active ? 'backgroundSelected' : 'backgroundElement'}
-                style={navBarStyles.button}>
-                <ThemedText type="small" themeColor={active ? 'tint' : 'textSecondary'}>
-                  {item.label}
-                </ThemedText>
-              </ThemedView>
-            </Pressable>
-          );
-        })}
-      </ThemedView>
-    </View>
+    <NavPill>
+      {PUPIL_NAV.map((item) => {
+        const active = pathname === item.href;
+        return (
+          <NavButton
+            key={item.href}
+            label={item.label}
+            active={active}
+            onPress={() => {
+              router.navigate(item.href as Href);
+              if (active) emitTabReset(item.href);
+            }}
+          />
+        );
+      })}
+    </NavPill>
   );
 }

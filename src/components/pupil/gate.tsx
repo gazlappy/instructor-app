@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Mascot } from '@/components/brand';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
@@ -44,7 +45,11 @@ function SignIn() {
 
   return (
     <>
-      <ThemedText type="subtitle">My driving lessons</ThemedText>
+      <Mascot />
+      <ThemedText type="eyebrow">Pupil area</ThemedText>
+      <ThemedText type="title">
+        My driving <ThemedText type="title" themeColor="tint">lessons</ThemedText>
+      </ThemedText>
       {sentTo ? (
         <>
           <ThemedText>Check your inbox at {sentTo}.</ThemedText>

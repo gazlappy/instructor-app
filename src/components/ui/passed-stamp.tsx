@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
+import { DISPLAY_FONT } from '@/constants/fonts';
 
 /**
  * A rotated "PASSED" stamp that thumps into place — shown on pupils
@@ -39,8 +40,8 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   text: {
+    fontFamily: DISPLAY_FONT,
     fontSize: 13,
-    fontWeight: '900',
     letterSpacing: 2.5,
   },
 });
