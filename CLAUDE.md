@@ -184,7 +184,7 @@ through `lib/pupil-data.ts`, filtered by the signed-in email. Both sites are Clo
 (`npm run build:web` → `dist`; it moves package assets out of
 `dist/assets/node_modules`, which Pages never uploads): `devils-driving-pupils` (env `APP_VARIANT=pupil`) serves the public
 `pupils.devilsdriving.com`, and `instructor-pro` serves `app.devilsdriving.com`. `functions/_middleware.js`
-asks for a password on any project with the `SITE_PASSWORD` secret (only `instructor-pro`) and sets the
+asks for a password on any project with the `SITE_PASSWORD` secret (none now: the in-app sign-in replaced it) and sets the
 cross-origin isolation headers expo-sqlite needs. DNS is managed in Wix: each subdomain is a CNAME to its
 `*.pages.dev` host. Keep the instructor app on `app.devilsdriving.com` — web data lives in the browser per origin.
 They moved from Netlify in December 2026, whose free plan forced a badge over the pupil nav bar.
