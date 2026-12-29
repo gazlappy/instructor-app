@@ -4,7 +4,8 @@
 -- web app reads them. Row-level security enforces who sees what:
 --   * an instructor (owner) reads and writes only rows they own;
 --   * a pupil reads only rows linked to the student whose `pupil_email` matches
---     their signed-in email, and may add their own theory-practice attempts.
+--     their signed-in email, and may add their own theory-practice attempts;
+--   * a data reader (see data_readers below) reads one owner's rows and can write nothing.
 --
 -- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
 -- tables; they exist in the cloud only inside instructor_backups, which pupils cannot read.
@@ -215,6 +216,81 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
     and owner_id = (select s.owner_id from public.students s where s.uid = student_uid)
   );
 
+-- Read-only helpers (e.g. an assistant). Each row lets one Supabase user read one owner's
+-- data. Managed only from the SQL editor: signed-in users cannot see or change this table.
+-- Granting and revoking are described in docs/read-only-access.md.
+create table if not exists public.data_readers (
+  reader_id uuid primary key references auth.users on delete cascade,
+  owner_id uuid not null references auth.users on delete cascade,
+  include_backups boolean not null default false,
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+alter table public.data_readers enable row level security;
+
+create or replace function public.my_readable_owner_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select owner_id from public.data_readers where reader_id = auth.uid();
+$$;
+
+create or replace function public.my_readable_backup_owner_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select owner_id from public.data_readers where reader_id = auth.uid() and include_backups;
+$$;
+
+create or replace function public.is_data_reader()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.data_readers where reader_id = auth.uid());
+$$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'schools', 'instructors', 'students', 'lessons', 'skills',
+    'skill_progress', 'lesson_recaps', 'mock_test_results', 'pupil_theory_attempts',
+    'instructor_backups'
+  ] loop
+    execute format('drop policy if exists reader_read on public.%I', t);
+    execute format(
+      'create policy reader_read on public.%I for select to authenticated
+         using (owner_id in (select %s()))',
+      t,
+      case when t = 'instructor_backups'
+        then 'public.my_readable_backup_owner_ids'
+        else 'public.my_readable_owner_ids' end);
+    -- Restrictive, so a reader can't write anywhere, not even rows under its own id.
+    execute format('drop policy if exists reader_no_insert on public.%I', t);
+    execute format(
+      'create policy reader_no_insert on public.%I as restrictive for insert to authenticated
+         with check (not (select public.is_data_reader()))', t);
+    execute format('drop policy if exists reader_no_update on public.%I', t);
+    execute format(
+      'create policy reader_no_update on public.%I as restrictive for update to authenticated
+         using (not (select public.is_data_reader()))', t);
+    execute format('drop policy if exists reader_no_delete on public.%I', t);
+    execute format(
+      'create policy reader_no_delete on public.%I as restrictive for delete to authenticated
+         using (not (select public.is_data_reader()))', t);
+  end loop;
+end $$;
+
 -- Signed-in users may reach the tables; the policies above decide which rows.
 -- Anonymous visitors get nothing.
 grant usage on schema public to authenticated;
@@ -223,7 +299,10 @@ grant select, insert, update, delete on
   public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,
   public.instructor_backups
   to authenticated;
-grant execute on function public.my_student_uids(), public.my_school_owner_ids() to authenticated;
+grant execute on function public.my_student_uids(), public.my_school_owner_ids(),
+  public.my_readable_owner_ids(), public.my_readable_backup_owner_ids(), public.is_data_reader()
+  to authenticated;
+revoke all on public.data_readers from anon, authenticated;
 revoke all on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
   public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,

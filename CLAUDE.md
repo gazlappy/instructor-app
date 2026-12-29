@@ -182,6 +182,9 @@ asks for a password on any project with the `SITE_PASSWORD` secret (only `instru
 cross-origin isolation headers expo-sqlite needs. DNS is managed in Wix: each subdomain is a CNAME to its
 `*.pages.dev` host. Keep the instructor app on `app.devilsdriving.com` — web data lives in the browser per origin.
 They moved from Netlify in December 2026, whose free plan forced a badge over the pupil nav bar.
+A helper can be given **read-only** access through its own Supabase user and a row in `data_readers`
+(SELECT on one owner's rows, restrictive policies block every write; backups only with
+`include_backups`) — setup, API calls and revocation are in `docs/read-only-access.md`.
 
 ## Roadmap
 
