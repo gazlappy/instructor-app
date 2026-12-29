@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AssistantBanner } from '@/components/assistant-banner';
 import { BackupBanner } from '@/components/backup-banner';
 import { DayTimeline } from '@/components/day-timeline';
 import { ThemedText } from '@/components/themed-text';
@@ -13,6 +14,7 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { listInstructors, listLessonDays, listLessonsForDay } from '@/db/queries';
 import { useAppSettings } from '@/hooks/app-settings';
 import { useQuery } from '@/db/use-query';
+import { useCloudSync } from '@/hooks/cloud-sync';
 import { useTabReset } from '@/hooks/tab-reset';
 import { useTheme } from '@/hooks/use-theme';
 import { addDays, dayOfMonth, monthTitle, startOfWeek, todayKey, weekdayShort, type DateKey } from '@/lib/dates';
@@ -24,20 +26,21 @@ export default function ScheduleScreen() {
   const [instructorFilter, setInstructorFilter] = useState<number | null>(null);
 
   const { settings } = useAppSettings();
+  const { diaryVersion } = useCloudSync();
   const { data: instructors } = useQuery((db) => listInstructors(db));
 
   const weekStart = startOfWeek(selectedDay, settings.weekStart);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const { data: lessons } = useQuery(
     (db) => listLessonsForDay(db, selectedDay, instructorFilter),
-    [selectedDay, instructorFilter]
+    [selectedDay, instructorFilter, diaryVersion]
   );
   const visibleLessons = settings.hideCancelled
     ? (lessons ?? []).filter((l) => l.status !== 'cancelled' && l.status !== 'no_show')
     : (lessons ?? []);
   const { data: lessonDays } = useQuery(
     (db) => listLessonDays(db, weekStart, addDays(weekStart, 6), instructorFilter),
-    [weekStart, instructorFilter]
+    [weekStart, instructorFilter, diaryVersion]
   );
 
   const isToday = selectedDay === todayKey();
@@ -144,6 +147,7 @@ export default function ScheduleScreen() {
 
         <ScrollView ref={timelineRef} contentContainerStyle={styles.list}>
           <BackupBanner />
+          <AssistantBanner />
           <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
             Tap a free slot to book · tap a lesson to edit
           </ThemedText>

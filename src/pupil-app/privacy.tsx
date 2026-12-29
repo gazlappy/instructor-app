@@ -31,7 +31,8 @@ const SECTIONS: { heading: string; body: string[] }[] = [
     heading: 'Who else handles it',
     body: [
       'Supabase stores it, in a data centre in London, and runs the sign-in. Resend sends your account emails (confirming your address, resetting your password), from Ireland. Cloudflare serves this website. Each handles your information only on our instructions, under their data processing terms.',
-      'Only you and your driving school can see your records. Other pupils cannot, and you cannot see theirs.',
+      'Your instructor also uses an AI assistant, provided by Meta through its Muse service, to help run the school. When your instructor asks it to, it can read your name, your lessons and the notes written for you after them, your syllabus progress, your mock test and theory practice results, and your test dates and centre. It is not given your date of birth, licence number, address, pickup points or contact details, or your instructor’s private notes. When your instructor asks it to, it can also book a lesson for you or move one to another time; it cannot change anything else on your record. Meta handles what it reads under the Muse Privacy Policy (muse.ai/privacy).',
+      'Apart from those services, only you and your driving school can see your records. Other pupils cannot, and you cannot see theirs.',
     ],
   },
   {
@@ -75,7 +76,7 @@ export default function Privacy() {
             </View>
           ))}
           <ThemedText type="small" themeColor="textSecondary">
-            Last updated 11 December 2026.
+            Last updated 29 December 2026.
           </ThemedText>
         </ScrollView>
       </SafeAreaView>
