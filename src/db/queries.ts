@@ -13,6 +13,7 @@ import type {
   RecapListItem,
   Skill,
   SkillProgressRow,
+  Student,
   StudentListItem,
   StudentStats,
   StudentStatus,
@@ -301,12 +302,14 @@ export interface LessonInput {
   notes?: string | null;
   status: LessonStatus;
   cancellationReason?: string | null;
+  /** Set only when the lesson already has a cloud identity; otherwise a trigger makes one. */
+  uid?: string;
 }
 
 export async function createLesson(db: SQLiteDatabase, input: LessonInput): Promise<number> {
   const result = await db.runAsync(
-    `INSERT INTO lessons (student_id, instructor_id, date, start_minutes, duration_minutes, type, pickup_location, notes, status, cancellation_reason)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lessons (student_id, instructor_id, date, start_minutes, duration_minutes, type, pickup_location, notes, status, cancellation_reason, uid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.studentId,
     input.instructorId,
     input.date,
@@ -316,7 +319,8 @@ export async function createLesson(db: SQLiteDatabase, input: LessonInput): Prom
     input.pickupLocation ?? null,
     input.notes ?? null,
     input.status,
-    input.cancellationReason ?? null
+    input.cancellationReason ?? null,
+    input.uid ?? null
   );
   return result.lastInsertRowId;
 }
@@ -337,6 +341,15 @@ export async function updateLesson(db: SQLiteDatabase, id: number, input: Lesson
     input.cancellationReason ?? null,
     id
   );
+}
+
+export async function moveLesson(
+  db: SQLiteDatabase,
+  id: number,
+  date: string,
+  startMinutes: number
+): Promise<void> {
+  await db.runAsync('UPDATE lessons SET date = ?, start_minutes = ? WHERE id = ?', date, startMinutes, id);
 }
 
 export async function setLessonStatus(
@@ -630,6 +643,49 @@ export async function setSkillLevel(
 
 export async function setPupilEmail(db: SQLiteDatabase, studentId: number, email: string | null): Promise<void> {
   await db.runAsync('UPDATE students SET pupil_email = ? WHERE id = ?', email, studentId);
+}
+
+// --- bookings and moves asked for by the assistant ---
+
+export function getLessonByUid(db: SQLiteDatabase, uid: string): Promise<LessonListItem | null> {
+  return db.getFirstAsync<LessonListItem>(`${LESSON_SELECT} WHERE l.uid = ?`, uid);
+}
+
+/** A pupil by cloud id, only while they are invited to the pupil app. */
+export function getInvitedStudentByUid(
+  db: SQLiteDatabase,
+  uid: string
+): Promise<Pick<Student, 'id' | 'instructorId' | 'firstName' | 'lastName' | 'pickupAddress' | 'status'> | null> {
+  return db.getFirstAsync(
+    `SELECT id, instructor_id AS instructorId, first_name AS firstName, last_name AS lastName,
+            pickup_address AS pickupAddress, status
+     FROM students WHERE uid = ? AND pupil_email IS NOT NULL AND pupil_email != ''`,
+    uid
+  );
+}
+
+const ASSISTANT_NOTICES_KEY = 'assistantNotices';
+
+/** What the assistant did to the diary, kept until the instructor dismisses it. */
+export async function listAssistantNotices(db: SQLiteDatabase): Promise<string[]> {
+  const row = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM settings WHERE key = ?',
+    ASSISTANT_NOTICES_KEY
+  );
+  return row ? (JSON.parse(row.value) as string[]) : [];
+}
+
+export async function addAssistantNotice(db: SQLiteDatabase, notice: string): Promise<void> {
+  const notices = [...(await listAssistantNotices(db)), notice].slice(-20);
+  await db.runAsync(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+    ASSISTANT_NOTICES_KEY,
+    JSON.stringify(notices)
+  );
+}
+
+export async function clearAssistantNotices(db: SQLiteDatabase): Promise<void> {
+  await db.runAsync('DELETE FROM settings WHERE key = ?', ASSISTANT_NOTICES_KEY);
 }
 
 /** Local rows the cloud mirrors. Only pupils invited to the pupil app (and their records) leave the device. */

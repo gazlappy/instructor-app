@@ -1,6 +1,10 @@
-// Read-only API for a helper that can only send an API key (see docs/read-only-access.md).
+// API for a helper that can only send an API key (see docs/read-only-access.md).
 //
-//   GET /functions/v1/reader-api/<table>?<PostgREST query>     x-api-key: <key>
+//   GET  /functions/v1/reader-api/<table>?<PostgREST query>     x-api-key: <key>
+//   POST /functions/v1/reader-api/lesson_requests               x-api-key: <key>
+//
+// The POST asks for a lesson to be booked or moved. It changes nothing by itself: the database
+// checks and queues it (request_lesson), and the instructor app applies it to the diary.
 //
 // It allows only the columns listed below, then signs in as the dedicated reader user, so
 // row-level security decides which rows come back: without a data_readers grant, or without include_backups for
@@ -36,6 +40,10 @@ const COLUMNS: Record<string, string[]> = {
   ],
   pupil_theory_attempts: [
     'id', 'student_uid', 'score', 'total', 'mode', 'topic', 'wrong_json', 'taken_at',
+  ],
+  lesson_requests: [
+    'id', 'action', 'student_uid', 'lesson_uid', 'date', 'start_minutes', 'duration_minutes',
+    'type', 'from_date', 'from_start_minutes', 'status', 'message', 'created_at', 'resolved_at',
   ],
   // `data` is the whole diary, blocked details included; rows appear only with include_backups.
   instructor_backups: ['slot', 'saved_at', 'schema_version', 'student_count', 'lesson_count', 'data'],
@@ -149,10 +157,77 @@ function safeQuery(table: string, params: URLSearchParams): string {
   return `?${parts.map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('&')}`;
 }
 
-async function read(table: string, search: string): Promise<Response> {
-  return fetch(`${PROJECT_URL}/rest/v1/${table}${search}`, {
-    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${await accessToken()}` },
-  });
+/** Calls the database as the reader user; `body` makes it a POST. */
+async function callDatabase(path: string, body?: unknown): Promise<Response> {
+  const send = async () =>
+    fetch(`${PROJECT_URL}/rest/v1/${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        apikey: PUBLISHABLE_KEY,
+        Authorization: `Bearer ${await accessToken()}`,
+        'Content-Type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const response = await send();
+  if (response.status !== 401) return response;
+  // The cached sign-in was revoked early (e.g. a password change): try a fresh one, once.
+  await response.body?.cancel();
+  token = null;
+  return send();
+}
+
+const REQUEST_FIELDS: Record<string, string[]> = {
+  book: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
+  move: ['action', 'lesson_uid', 'date', 'start_time'],
+};
+
+/** Turns a booking or move into request_lesson arguments; the database checks the values. */
+function lessonRequest(body: unknown): Record<string, unknown> {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadQuery('Send a JSON object.');
+  }
+  const given = body as Record<string, unknown>;
+  const action = given.action;
+  if (action !== 'book' && action !== 'move') throw new BadQuery('action must be "book" or "move".');
+  for (const name of Object.keys(given)) {
+    if (!REQUEST_FIELDS[action].includes(name)) {
+      throw new BadQuery(`${name} is not used to ${action} a lesson. Use: ${REQUEST_FIELDS[action].join(', ')}.`);
+    }
+  }
+  for (const name of [action === 'book' ? 'student_uid' : 'lesson_uid', 'date', 'start_time']) {
+    if (typeof given[name] !== 'string') throw new BadQuery(`${name} is needed, as text.`);
+  }
+  const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(given.start_time as string);
+  if (!time) throw new BadQuery('start_time must be 24-hour HH:MM, such as 14:30.');
+  const { duration_minutes: duration, type } = given;
+  if (duration !== undefined && !Number.isInteger(duration)) {
+    throw new BadQuery('duration_minutes must be a whole number.');
+  }
+  if (type !== undefined && typeof type !== 'string') throw new BadQuery('type must be text.');
+  return {
+    p_action: action,
+    p_date: given.date,
+    p_start_minutes: Number(time[1]) * 60 + Number(time[2]),
+    p_student_uid: given.student_uid ?? null,
+    p_lesson_uid: given.lesson_uid ?? null,
+    p_duration_minutes: duration ?? null,
+    p_type: type ?? null,
+  };
+}
+
+async function requestLesson(request: Request): Promise<Response> {
+  let args: Record<string, unknown>;
+  try {
+    args = lessonRequest(await request.json());
+  } catch (error) {
+    return reply(400, { error: error instanceof BadQuery ? error.message : 'The body is not valid JSON.' });
+  }
+  const response = await callDatabase('rpc/request_lesson', args);
+  console.log(`request_lesson ${response.status}`);
+  const result = await response.json();
+  if (!response.ok) return reply(response.status, { error: result.message ?? 'The request was refused.' });
+  return reply(202, Object.fromEntries(COLUMNS.lesson_requests.map((column) => [column, result[column]])));
 }
 
 Deno.serve(async (request: Request) => {
@@ -167,9 +242,6 @@ Deno.serve(async (request: Request) => {
   if (!(await keyMatches(request.headers.get('x-api-key') ?? '', expected))) {
     return reply(401, { error: 'Missing or wrong x-api-key.' });
   }
-  if (request.method !== 'GET') {
-    return reply(405, { error: 'Read-only: use GET.' }, { Allow: 'GET' });
-  }
   if (overLimit()) {
     return reply(429, { error: 'Too many requests. Wait a minute.' }, { 'Retry-After': '60' });
   }
@@ -178,6 +250,21 @@ Deno.serve(async (request: Request) => {
   const table = url.pathname.replace(/^(\/functions\/v1)?\/reader-api\/?/, '');
   if (!Object.hasOwn(COLUMNS, table)) {
     return reply(404, { error: 'Unknown table.', tables: Object.keys(COLUMNS) });
+  }
+  if (request.method === 'POST' && table === 'lesson_requests') {
+    try {
+      return await requestLesson(request);
+    } catch (error) {
+      console.error(`request_lesson ${error instanceof Error ? error.message : 'failed'}`);
+      return reply(502, { error: 'Couldn’t reach the database as the reader user.' });
+    }
+  }
+  if (request.method !== 'GET') {
+    return reply(
+      405,
+      { error: 'Use GET to read, or POST to lesson_requests to book or move a lesson.' },
+      { Allow: table === 'lesson_requests' ? 'GET, POST' : 'GET' }
+    );
   }
 
   let query: string;
@@ -189,13 +276,7 @@ Deno.serve(async (request: Request) => {
   }
 
   try {
-    let response = await read(table, query);
-    if (response.status === 401) {
-      // The cached sign-in was revoked early (e.g. a password change): try a fresh one, once.
-      await response.body?.cancel();
-      token = null;
-      response = await read(table, query);
-    }
+    const response = await callDatabase(`${table}${query}`);
     // Table and status only: queries can carry pupils' details.
     console.log(`${table} ${response.status}`);
     return new Response(response.body, {

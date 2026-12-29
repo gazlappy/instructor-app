@@ -1,7 +1,7 @@
-# Read-only access to Instructor Pro data
+# Helper access to Instructor Pro data
 
-How a helper (Bob's assistant Dev, for example) reads the school's cloud data without being
-able to change anything. The URLs and publishable key here are public by design. The API key
+How a helper (Bob's assistant Dev, for example) reads the school's cloud data and, if allowed,
+books and moves lessons. It can change nothing else. The URLs and publishable key here are public by design. The API key
 and the reader's password are secrets: they never go in this repo, in chat or in a note.
 
 ## How it works
@@ -10,13 +10,20 @@ and the reader's password are secrets: they never go in this repo, in chat or in
 helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--> database
 ```
 
-- **`reader-api`** (`supabase/functions/reader-api/index.ts`) checks the API key, accepts only
-  `GET`, and allows only the tables and columns in its `COLUMNS` list. The helper needs just
+- **`reader-api`** (`supabase/functions/reader-api/index.ts`) checks the API key, and allows only
+  the tables and columns in its `COLUMNS` list. The one thing it accepts besides `GET` is a
+  `POST` to `lesson_requests`. The helper needs just
   one header.
 - **The reader user** is a Supabase user of its own, whose password only the function holds.
 - **`data_readers`** (`supabase/schema.sql`) links that user to the instructor's account.
-  Row-level security then lets it read the rows that instructor owns, blocks every write, and
-  hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
+  Row-level security then lets it read the rows that instructor owns, blocks every direct write,
+  and hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
+- **Booking and moving** (only if the grant sets `can_book`): the `POST` calls the database
+  function `request_lesson`, which checks the request and queues it in `lesson_requests`. The
+  instructor app holds the master diary, so it does the work: at its next sync it checks for
+  clashes (uninvited pupils' lessons included), working hours and stale moves, changes the diary
+  or refuses, records the outcome, and tells Bob in a banner on the Schedule. The helper can't
+  cancel, delete or edit lessons, or touch pupils' records.
 
 The database decides which **rows** can be read and blocks writes, whatever the function does.
 The function decides which **columns**: the reader user itself could read them all, so its
@@ -75,6 +82,23 @@ header or JWT means verification is still on; one about function secrets means s
 - **Remove it entirely:** delete the reader user (which deletes its grant), the `reader-api`
   function and its three secrets.
 
+## Booking and moving: on and off
+
+In the SQL editor. On:
+
+```sql
+update public.data_readers set can_book = true where note = 'Read-only assistant';
+```
+
+Off, dropping anything still waiting:
+
+```sql
+update public.data_readers set can_book = false where note = 'Read-only assistant';
+delete from public.lesson_requests where status = 'pending';
+```
+
+Revoking the grant altogether deletes its requests too.
+
 ## Turning on the full diary
 
 Run the grant in step 3 with `true` instead of `false`; `false` turns it off again. Backups
@@ -116,20 +140,46 @@ GET /lesson_recaps?student_uid=eq.<uid>&order=created_at.desc
 GET /pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
 ```
 
+### Booking and moving lessons
+
+`POST /lesson_requests` with a JSON body. Dates are `YYYY-MM-DD`; `start_time` is 24-hour UK time.
+
+```http
+# Book. duration_minutes (15–240) and type (lesson, mock_test, driving_test) are optional and
+# default to the app's settings.
+POST /lesson_requests
+{"action": "book", "student_uid": "<uid>", "date": "2027-01-12", "start_time": "14:30", "duration_minutes": 60}
+
+# Move an upcoming scheduled lesson. Its length and type stay the same.
+POST /lesson_requests
+{"action": "move", "lesson_uid": "<uid>", "date": "2027-01-13", "start_time": "10:00"}
+
+# What became of it
+GET /lesson_requests?id=eq.<id>&select=status,message
+```
+
+**202 means queued, not booked.** The answer holds the request's `id` and `status: "pending"`.
+Check it again after about 30 seconds: `applied` means it is in the diary, `rejected` means it
+isn't and `message` says why. It stays `pending` while Bob's app is closed, so say "waiting for
+your app", never "booked", until it is `applied`. Sending an identical request while one is
+pending returns the same one. Outcomes are kept for 30 days.
+
 There are no foreign keys between the cloud tables, so join in your own code by `uid`
 (`lessons.student_uid` → `students.uid`, `skill_progress.skill_uid` → `skills.uid`).
 
 Readable tables: `schools`, `instructors`, `students`, `lessons`, `skills`,
 `skill_progress`, `lesson_recaps`, `mock_test_results`, `pupil_theory_attempts`, and
-`instructor_backups` (an empty list unless granted).
+`instructor_backups` (an empty list unless granted), plus `lesson_requests`.
 
 | Status | Meaning |
 | --- | --- |
 | 200 with `[]` | No matching rows, or the grant has been revoked |
+| 202 | Booking or move queued; not in the diary yet |
 | 400 | A column or option that isn't allowed, or a bad value; the body says which |
 | 401 | Missing or wrong `x-api-key` |
+| 403 | Booking isn't switched on for this helper |
 | 404 | Not one of the readable tables |
-| 405 | Anything but `GET` |
+| 405 | Anything but `GET`, or `POST` to `lesson_requests` |
 | 429 | Over the rate limit; wait a minute |
 | 500 / 502 | Function secrets not set / the reader user couldn't sign in |
 

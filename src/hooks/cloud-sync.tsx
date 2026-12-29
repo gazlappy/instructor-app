@@ -21,6 +21,7 @@ import {
   uploadBackup,
 } from '@/db/cloud-backup';
 import { buildSnapshot, pushSnapshot } from '@/db/cloud-sync';
+import { applyLessonRequests, pruneLessonRequests } from '@/db/lesson-requests';
 import { supabase } from '@/lib/supabase';
 
 const SYNC_INTERVAL_MS = 20_000;
@@ -37,6 +38,8 @@ interface CloudSyncValue {
   deviceEmpty: boolean;
   /** The newest cloud backup with records, offered when this device is empty. */
   restoreOffer: CloudBackupInfo | null;
+  /** Goes up when the assistant's requests change the diary, so open screens can refetch. */
+  diaryVersion: number;
   /** Uploads now, even if nothing changed since the last upload. */
   syncNow: () => Promise<void>;
 }
@@ -49,6 +52,7 @@ const CloudSyncContext = createContext<CloudSyncValue>({
   lastBackedUpAt: null,
   deviceEmpty: false,
   restoreOffer: null,
+  diaryVersion: 0,
   syncNow: async () => {},
 });
 
@@ -61,6 +65,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
   const [lastBackedUpAt, setLastBackedUpAt] = useState<Date | null>(null);
   const [deviceEmpty, setDeviceEmpty] = useState(false);
   const [restoreOffer, setRestoreOffer] = useState<CloudBackupInfo | null>(null);
+  const [diaryVersion, setDiaryVersion] = useState(0);
   const lastPushed = useRef<string | null>(null);
   const lastBackup = useRef<{ fingerprint: string; at: number } | null>(null);
   const offerCheckedFor = useRef<string | null>(null);
@@ -96,7 +101,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       }
       running.current = true;
       try {
-        const backup = await createBackup(db);
+        let backup = await createBackup(db);
         if (!backupHasRecords(backup)) {
           // An empty device (new browser, cleared storage) must never overwrite the
           // backups or delete the pupils' cloud records. Offer a restore instead.
@@ -113,6 +118,15 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
         setRestoreOffer(null);
         offerCheckedFor.current = null;
 
+        // A problem here must not hold up the diary's own upload and backup below.
+        let requestsError: unknown = null;
+        try {
+          if ((await applyLessonRequests(db, ownerId)) > 0) setDiaryVersion((v) => v + 1);
+        } catch (e) {
+          requestsError = e;
+        }
+        backup = await createBackup(db);
+
         const snapshot = await buildSnapshot(db);
         const serialized = JSON.stringify(snapshot);
         if (force || serialized !== lastPushed.current) {
@@ -120,6 +134,11 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
           await pushSnapshot(snapshot, ownerId);
           lastPushed.current = serialized;
           setLastSyncedAt(new Date());
+          try {
+            await pruneLessonRequests(ownerId, snapshot.students.map((s) => s.uid as string));
+          } catch (e) {
+            requestsError ??= e;
+          }
         }
 
         const fingerprint = backupFingerprint(backup);
@@ -133,6 +152,7 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
           lastBackup.current = { fingerprint, at: Date.now() };
           setLastBackedUpAt(new Date());
         }
+        if (requestsError) throw requestsError;
         setError(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -167,9 +187,10 @@ export function CloudSyncProvider({ children }: { children: ReactNode }) {
       lastBackedUpAt,
       deviceEmpty,
       restoreOffer,
+      diaryVersion,
       syncNow: () => sync(true),
     }),
-    [session, syncing, lastSyncedAt, error, lastBackedUpAt, deviceEmpty, restoreOffer, sync]
+    [session, syncing, lastSyncedAt, error, lastBackedUpAt, deviceEmpty, restoreOffer, diaryVersion, sync]
   );
   return <CloudSyncContext.Provider value={value}>{children}</CloudSyncContext.Provider>;
 }

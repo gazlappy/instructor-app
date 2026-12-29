@@ -5,7 +5,9 @@
 --   * an instructor (owner) reads and writes only rows they own;
 --   * a pupil reads only rows linked to the student whose `pupil_email` matches
 --     their signed-in email, and may add their own theory-practice attempts;
---   * a data reader (see data_readers below) reads one owner's rows and can write nothing.
+--   * a data reader (see data_readers below) reads one owner's rows and can change none of
+--     them; with `can_book` it may ask for a lesson to be booked or moved (lesson_requests),
+--     which the instructor app then checks and carries out.
 --
 -- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
 -- tables; they exist in the cloud only inside instructor_backups, which pupils cannot read.
@@ -216,8 +218,8 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
     and owner_id = (select s.owner_id from public.students s where s.uid = student_uid)
   );
 
--- Read-only helpers (e.g. an assistant). Each row lets one Supabase user read one owner's
--- data. Managed only from the SQL editor: signed-in users cannot see or change this table.
+-- Helpers (e.g. an assistant). Each row lets one Supabase user read one owner's data and,
+-- with can_book, ask for lessons to be booked or moved. Managed only from the SQL editor: signed-in users cannot see or change this table.
 -- Granting and revoking are described in docs/read-only-access.md.
 create table if not exists public.data_readers (
   reader_id uuid primary key references auth.users on delete cascade,
@@ -226,7 +228,138 @@ create table if not exists public.data_readers (
   note text not null default '',
   created_at timestamptz not null default now()
 );
+alter table public.data_readers add column if not exists can_book boolean not null default false;
 alter table public.data_readers enable row level security;
+
+-- Bookings and moves asked for by a helper. Rows are only ever added by request_lesson();
+-- the instructor app applies them to the diary and records the outcome here.
+create table if not exists public.lesson_requests (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users on delete cascade,
+  reader_id uuid not null references public.data_readers on delete cascade,
+  action text not null check (action in ('book', 'move')),
+  student_uid text not null,
+  -- The lesson to move, or the uid the booked lesson will have.
+  lesson_uid text not null,
+  date text not null,
+  start_minutes integer not null check (start_minutes between 0 and 1439),
+  duration_minutes integer check (duration_minutes between 15 and 240),
+  type text check (type in ('lesson', 'mock_test', 'driving_test')),
+  -- Where a moved lesson was when the move was asked for, so a stale request is refused.
+  from_date text,
+  from_start_minutes integer,
+  status text not null default 'pending' check (status in ('pending', 'applied', 'rejected')),
+  message text,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists lesson_requests_owner_idx on public.lesson_requests (owner_id, status);
+alter table public.lesson_requests enable row level security;
+drop policy if exists owner_all on public.lesson_requests;
+create policy owner_all on public.lesson_requests for all to authenticated
+  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+-- Security definer: the only way a reader can add a request, so every check lives here.
+create or replace function public.request_lesson(
+  p_action text,
+  p_date text,
+  p_start_minutes integer,
+  p_student_uid text default null,
+  p_lesson_uid text default null,
+  p_duration_minutes integer default null,
+  p_type text default null
+)
+returns public.lesson_requests
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_owner uuid;
+  v_lesson public.lessons;
+  v_now timestamp := now() at time zone 'Europe/London';
+  v_id uuid := gen_random_uuid();
+  v_row public.lesson_requests;
+begin
+  select owner_id into v_owner from data_readers where reader_id = auth.uid() and can_book;
+  if v_owner is null then
+    raise exception 'Booking is not switched on for this helper.' using errcode = '42501';
+  end if;
+  if p_action is null or p_action not in ('book', 'move') then
+    raise exception 'action must be book or move.';
+  end if;
+  if p_date is null or p_date !~ '^\d{4}-\d{2}-\d{2}$' then
+    raise exception 'date must be YYYY-MM-DD.';
+  end if;
+  if p_start_minutes is null or p_start_minutes not between 0 and 1439 then
+    raise exception 'The start time is not valid.';
+  end if;
+  if p_date::date + make_interval(mins => p_start_minutes) <= v_now then
+    raise exception 'That time has already passed.';
+  end if;
+  if p_date::date > v_now::date + 366 then
+    raise exception 'That date is more than a year away.';
+  end if;
+
+  if p_action = 'book' then
+    if p_lesson_uid is not null then
+      raise exception 'lesson_uid is only for moving a lesson.';
+    end if;
+    if p_duration_minutes is not null and p_duration_minutes not between 15 and 240 then
+      raise exception 'duration_minutes must be 15 to 240.';
+    end if;
+    if p_type is not null and p_type not in ('lesson', 'mock_test', 'driving_test') then
+      raise exception 'type must be lesson, mock_test or driving_test.';
+    end if;
+    if not exists (
+      select 1 from students where uid = p_student_uid and owner_id = v_owner and status <> 'passed'
+    ) then
+      raise exception 'No current pupil has that student_uid.';
+    end if;
+  else
+    if p_student_uid is not null or p_duration_minutes is not null or p_type is not null then
+      raise exception 'A move changes only the date and start time.';
+    end if;
+    select * into v_lesson from lessons where uid = p_lesson_uid and owner_id = v_owner;
+    if v_lesson.uid is null then
+      raise exception 'No lesson has that lesson_uid.';
+    end if;
+    if v_lesson.status <> 'scheduled'
+      or v_lesson.date::date + make_interval(mins => v_lesson.start_minutes) <= v_now then
+      raise exception 'Only an upcoming scheduled lesson can be moved.';
+    end if;
+  end if;
+
+  -- One request at a time per reader, so a repeat can't slip past the checks below.
+  perform pg_advisory_xact_lock(hashtext(auth.uid()::text));
+  select * into v_row from lesson_requests r
+  where r.reader_id = auth.uid() and r.status = 'pending' and r.action = p_action
+    and r.date = p_date and r.start_minutes = p_start_minutes
+    and (case when p_action = 'book'
+      then r.student_uid = p_student_uid
+        and r.duration_minutes is not distinct from p_duration_minutes
+        and r.type is not distinct from p_type
+      else r.lesson_uid = p_lesson_uid end)
+  limit 1;
+  if v_row.id is not null then
+    return v_row;
+  end if;
+  if (select count(*) from lesson_requests where reader_id = auth.uid() and status = 'pending') >= 20 then
+    raise exception 'Too many requests are waiting for the instructor app. Try again later.';
+  end if;
+
+  insert into lesson_requests (
+    id, owner_id, reader_id, action, student_uid, lesson_uid, date, start_minutes,
+    duration_minutes, type, from_date, from_start_minutes
+  ) values (
+    v_id, v_owner, auth.uid(), p_action,
+    coalesce(v_lesson.student_uid, p_student_uid),
+    coalesce(v_lesson.uid, replace(v_id::text, '-', '')),
+    p_date, p_start_minutes, p_duration_minutes, p_type, v_lesson.date, v_lesson.start_minutes
+  )
+  returning * into v_row;
+  return v_row;
+end $$;
 
 create or replace function public.my_readable_owner_ids()
 returns setof uuid
@@ -265,7 +398,7 @@ begin
   foreach t in array array[
     'schools', 'instructors', 'students', 'lessons', 'skills',
     'skill_progress', 'lesson_recaps', 'mock_test_results', 'pupil_theory_attempts',
-    'instructor_backups'
+    'instructor_backups', 'lesson_requests'
   ] loop
     execute format('drop policy if exists reader_read on public.%I', t);
     execute format(
@@ -303,6 +436,12 @@ grant execute on function public.my_student_uids(), public.my_school_owner_ids()
   public.my_readable_owner_ids(), public.my_readable_backup_owner_ids(), public.is_data_reader()
   to authenticated;
 revoke all on public.data_readers from anon, authenticated;
+revoke all on public.lesson_requests from anon, authenticated;
+grant select, update, delete on public.lesson_requests to authenticated;
+revoke execute on function public.request_lesson(text, text, integer, text, text, integer, text)
+  from public, anon;
+grant execute on function public.request_lesson(text, text, integer, text, text, integer, text)
+  to authenticated;
 revoke all on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
   public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,
