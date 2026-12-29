@@ -8,7 +8,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useCloudSync } from '@/hooks/cloud-sync';
 import { usePasswordRecovery } from '@/hooks/password-recovery';
-import { authRedirect, hasStoredSignIn } from '@/lib/supabase';
+import { authRedirect, hasStoredSignIn, supabase } from '@/lib/supabase';
 
 const INSTRUCTOR_SITE_URL = 'https://app.devilsdriving.com';
 
@@ -21,6 +21,39 @@ function AuthScreen({ children }: { children: ReactNode }) {
       </ScrollView>
     </ThemedView>
   );
+}
+
+function NewPasswordScreen({ email, onDone }: { email?: string; onDone: () => void }) {
+  return (
+    <AuthScreen>
+      <ThemedText type="eyebrow">Instructor Pro</ThemedText>
+      <ThemedText type="subtitle">Choose a new password</ThemedText>
+      <NewPasswordForm email={email} onDone={onDone} />
+    </AuthScreen>
+  );
+}
+
+/**
+ * Asks for the new password before the diary is opened. The diary can only be open in one tab,
+ * and the tab that asked for the reset email usually still has it.
+ */
+export function PasswordResetGate({ children }: { children: ReactNode }) {
+  const { recovering, finish } = usePasswordRecovery();
+  const [startedHere] = useState(recovering);
+  const [email, setEmail] = useState<string | null>(null);
+  const waiting = startedHere && recovering;
+
+  useEffect(() => {
+    if (!waiting) return;
+    supabase.auth.getSession().then(({ data }) => {
+      // An expired or used link doesn't sign anyone in: carry on to the sign-in page.
+      if (data.session) setEmail(data.session.user.email ?? '');
+      else finish();
+    });
+  }, [waiting, finish]);
+
+  if (!waiting) return children;
+  return email === null ? null : <NewPasswordScreen email={email} onDone={finish} />;
 }
 
 /**
@@ -44,13 +77,7 @@ export function InstructorGate({ children }: { children: ReactNode }) {
   if (!sessionLoaded || stored === null) return null;
 
   if (session && recovering) {
-    return (
-      <AuthScreen>
-        <ThemedText type="eyebrow">Instructor Pro</ThemedText>
-        <ThemedText type="subtitle">Choose a new password</ThemedText>
-        <NewPasswordForm email={session.user.email} onDone={finish} />
-      </AuthScreen>
-    );
+    return <NewPasswordScreen email={session.user.email} onDone={finish} />;
   }
 
   if (session || stored) return children;

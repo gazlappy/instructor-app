@@ -271,6 +271,7 @@ export function NewPasswordForm({ email, onDone }: { email?: string; onDone: () 
       </Field>
       <Problem text={problem} />
       <AuthButton label="Save password" busy={busy} onPress={save} />
+      <TextLink label="Not now" onPress={onDone} />
     </View>
   );
 }

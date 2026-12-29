@@ -48,9 +48,13 @@ export async function hasStoredSignIn(): Promise<boolean> {
 
 export const MIN_PASSWORD_LENGTH = 8;
 
-/** Where links in sign-up and password emails return to. */
+/**
+ * Where links in sign-up and password emails return to. The trailing slash matters: Supabase's
+ * allowed addresses end in `/**`, and one that doesn't match falls back to the instructor app.
+ */
 export function authRedirect(fallback: string): string {
-  return Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : fallback;
+  const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : fallback;
+  return `${origin}/`;
 }
 
 function friendly(message: string): string {

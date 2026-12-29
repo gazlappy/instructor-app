@@ -6,7 +6,7 @@ import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import { InstructorGate } from '@/components/auth/instructor-gate';
+import { InstructorGate, PasswordResetGate } from '@/components/auth/instructor-gate';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Chip } from '@/components/ui/chip';
@@ -78,16 +78,21 @@ export default function RootLayout() {
   }, []);
 
   if (!fontsLoaded && !fontError) return null;
-  if (dbError) return <DatabaseUnavailable error={dbError} />;
 
   return (
-    <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb} onError={onDbError}>
-      <AppSettingsProvider>
-        <CloudSyncProvider>
-          <ThemedNavigator />
-        </CloudSyncProvider>
-      </AppSettingsProvider>
-    </SQLiteProvider>
+    <PasswordResetGate>
+      {dbError ? (
+        <DatabaseUnavailable error={dbError} />
+      ) : (
+        <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb} onError={onDbError}>
+          <AppSettingsProvider>
+            <CloudSyncProvider>
+              <ThemedNavigator />
+            </CloudSyncProvider>
+          </AppSettingsProvider>
+        </SQLiteProvider>
+      )}
+    </PasswordResetGate>
   );
 }
 
