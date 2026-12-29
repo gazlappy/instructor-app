@@ -11,14 +11,21 @@ helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--
 ```
 
 - **`reader-api`** (`supabase/functions/reader-api/index.ts`) checks the API key, accepts only
-  `GET` for a fixed list of tables, and passes the query on. The helper needs just one header.
+  `GET`, and allows only the tables and columns in its `COLUMNS` list. The helper needs just
+  one header.
 - **The reader user** is a Supabase user of its own, whose password only the function holds.
 - **`data_readers`** (`supabase/schema.sql`) links that user to the instructor's account.
   Row-level security then lets it read the rows that instructor owns, blocks every write, and
   hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
 
-The database enforces the limits, so a mistake in the function can't widen them. The
-service-role key is not used anywhere.
+The database decides which **rows** can be read and blocks writes, whatever the function does.
+The function decides which **columns**: the reader user itself could read them all, so its
+password must stay in the function's secrets and never go to the helper. The service-role key
+is not used anywhere.
+
+**Never available to the helper:** `students.date_of_birth`, `licence_number`,
+`pickup_address`, `phone`, `email` and `pupil_email`, and `lessons.pickup_location`. To change
+what it can see, edit `COLUMNS`, redeploy, and update the privacy notice to match.
 
 ## Setting it up (Bob, once)
 
@@ -71,16 +78,23 @@ header or JWT means verification is still on; one about function secrets means s
 ## Turning on the full diary
 
 Run the grant in step 3 with `true` instead of `false`; `false` turns it off again. Backups
-hold **every** pupil and the instructor's **private notes**. The privacy notice
-(`src/pupil-app/privacy.tsx`) tells pupils the assistant isn't given those notes, so change
-that sentence first.
+hold **every** pupil, the instructor's **private notes** and all the blocked details above. The
+privacy notice (`src/pupil-app/privacy.tsx`) tells pupils the assistant isn't given any of
+that, so change it first.
 
 ## For the helper: calling the API
 
 Base URL: `https://rqcpirygsctjngeozgtl.supabase.co/functions/v1/reader-api`
 Auth: the header `x-api-key: <key>` on every request. Nothing else is needed.
 
-`GET /<table>?<query>` returns a JSON array. Queries use PostgREST syntax. Dates are text
+`GET /<table>?<query>` returns a JSON array. Queries use a subset of PostgREST syntax:
+
+- `select=` plain column names, comma-separated; leave it out (or use `*`) for every allowed column
+- `<column>=<operator>.<value>` filters, e.g. `date=gte.2027-01-01`; repeat for a range
+- `order=<column>.desc`, `limit=` and `offset=`
+
+Anything else — a blocked column, alias, cast, embedded table or `and`/`or` group — gets a 400
+that lists the allowed columns. Dates are text
 `YYYY-MM-DD`; times are minutes past midnight (`start_minutes`, `duration_minutes`).
 
 ```http
@@ -112,7 +126,7 @@ Readable tables: `schools`, `instructors`, `students`, `lessons`, `skills`,
 | Status | Meaning |
 | --- | --- |
 | 200 with `[]` | No matching rows, or the grant has been revoked |
-| 400 | The query is wrong; the body says how |
+| 400 | A column or option that isn't allowed, or a bad value; the body says which |
 | 401 | Missing or wrong `x-api-key` |
 | 404 | Not one of the readable tables |
 | 405 | Anything but `GET` |
@@ -140,9 +154,7 @@ GET /instructor_backups?slot=eq.<slot>&select=data
 
 About 60 requests a minute; past that the function answers 429. (It counts per running
 instance, so this is approximate.) Supabase returns at most 1,000 rows a request by default:
-page with `limit` and `offset`. Ask only for the columns you need (`select=`), both because
-backup rows are large and because `students` holds dates of birth, licence numbers and
-addresses. The function logs the table and status of each request, never the query or results.
+page with `limit` and `offset`. Ask only for the columns you need. The function logs the table and status of each request, never the query or results.
 
 ## Freshness: what is and isn't there
 
