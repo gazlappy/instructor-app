@@ -1,33 +1,32 @@
 # Read-only access to Instructor Pro data
 
-How a helper (an assistant, an accountant, a second device's reporting tool) reads the
-school's cloud data without being able to change anything. Nothing here is a secret:
-the URL and publishable key are public by design, and the reader's password never goes
-in this repo, in chat or in a note.
+How a helper (Bob's assistant Dev, for example) reads the school's cloud data without being
+able to change anything. The URLs and publishable key here are public by design. The API key
+and the reader's password are secrets: they never go in this repo, in chat or in a note.
 
 ## How it works
 
-The helper gets its **own Supabase user** (email and password). A row in the
-`data_readers` table (`supabase/schema.sql`) links that user to the instructor's account.
-Row-level security then lets it:
+```
+helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--> database
+```
 
-- **read** every row the instructor owns in the synced tables;
-- **write nothing** — restrictive policies block insert, update and delete on every
-  table, including rows under the reader's own id;
-- **not read** `instructor_backups` (the full diary), unless the grant sets
-  `include_backups` (see [Freshness](#freshness-what-is-and-isnt-there) for why you might).
+- **`reader-api`** (`supabase/functions/reader-api/index.ts`) checks the API key, accepts only
+  `GET` for a fixed list of tables, and passes the query on. The helper needs just one header.
+- **The reader user** is a Supabase user of its own, whose password only the function holds.
+- **`data_readers`** (`supabase/schema.sql`) links that user to the instructor's account.
+  Row-level security then lets it read the rows that instructor owns, blocks every write, and
+  hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
 
-It cannot see other instructors' data, the `data_readers` table itself, or any secret.
-There is no service-role key involved anywhere.
+The database enforces the limits, so a mistake in the function can't widen them. The
+service-role key is not used anywhere.
 
 ## Setting it up (Bob, once)
 
 1. **Apply the schema.** Supabase → SQL editor → paste all of `supabase/schema.sql` → Run.
    It is idempotent, so running it again is safe.
 2. **Create the reader user.** Supabase → Authentication → Users → *Add user* →
-   *Create new user*. Use an address that is not yours and not a pupil's (an alias you
-   control is fine), generate a strong password, and tick *Auto Confirm User*.
-   Put the email and password straight into the helper's credential vault — not in chat.
+   *Create new user*. Use an address that is not your sign-in and not a pupil's, generate a
+   strong password, and tick *Auto Confirm User*. Keep the password for step 5.
 3. **Grant it.** SQL editor, with the two addresses filled in:
 
    ```sql
@@ -40,66 +39,67 @@ There is no service-role key involved anywhere.
    ```
 
    Check it with `select * from public.data_readers;` — one row, `include_backups = false`.
-   To allow the full diary later, run the same statement with `true`.
+4. **Make the API key.** In PowerShell; it goes to the clipboard without being shown:
+
+   ```powershell
+   $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) | Set-Clipboard
+   ```
+
+   Paste it into the helper's vault (for Dev, Muse's Secure Vault: an API key sent in the
+   header `x-api-key`) and into step 5.
+5. **Set the function's secrets.** Supabase → Edge Functions → Secrets: `READER_API_KEY`
+   (from step 4, at least 32 characters), `READER_EMAIL` and `READER_PASSWORD` (from step 2).
+6. **Deploy the function.** Supabase → Edge Functions → *Deploy a new function* → *Via Editor*.
+   Name it exactly `reader-api`, replace the sample code with
+   `supabase/functions/reader-api/index.ts`, and deploy. Then, in the function's settings, turn
+   **off** JWT verification: the function checks `x-api-key` itself, and Supabase would
+   otherwise refuse the helper first. (The CLI picks this up from `supabase/config.toml`.)
+
+To check it, open `https://rqcpirygsctjngeozgtl.supabase.co/functions/v1/reader-api/skills`
+in a browser. `Missing or wrong x-api-key.` is right. A message about a missing authorization
+header or JWT means verification is still on; one about function secrets means step 5 isn't done.
 
 ## Revoking it
 
 - **Stop access now:** `delete from public.data_readers where note = 'Read-only assistant';`
-  The policies look the grant up on every query, so reads stop at once (the reader can
-  still sign in, but sees nothing).
-- **Remove it entirely:** Authentication → Users → the reader → *Delete user*. This also
-  deletes its grant. Do this if the password may have leaked.
-- **Pause backups only:** set `include_backups = false` on the row.
+  The grant is looked up on every query, so reads come back empty at once.
+- **Change the key** (if it may have leaked): repeat step 4 and replace `READER_API_KEY`.
+  The old key stops working.
+- **Remove it entirely:** delete the reader user (which deletes its grant), the `reader-api`
+  function and its three secrets.
+
+## Turning on the full diary
+
+Run the grant in step 3 with `true` instead of `false`; `false` turns it off again. Backups
+hold **every** pupil and the instructor's **private notes**. The privacy notice
+(`src/pupil-app/privacy.tsx`) tells pupils the assistant isn't given those notes, so change
+that sentence first.
 
 ## For the helper: calling the API
 
-Base URL: `https://rqcpirygsctjngeozgtl.supabase.co`
-Publishable key (public; sent as the `apikey` header on every request):
-`sb_publishable_xNlIOQBjaYpSyo7MM3j6DQ_59DuRp9Y`
+Base URL: `https://rqcpirygsctjngeozgtl.supabase.co/functions/v1/reader-api`
+Auth: the header `x-api-key: <key>` on every request. Nothing else is needed.
 
-### 1. Sign in → access token
-
-```http
-POST /auth/v1/token?grant_type=password
-apikey: <publishable key>
-Content-Type: application/json
-
-{ "email": "<reader email>", "password": "<reader password>" }
-```
-
-The response has `access_token` (a JWT, valid about an hour — see `expires_in`) and a
-`refresh_token`. Renew with `POST /auth/v1/token?grant_type=refresh_token` and body
-`{ "refresh_token": "..." }` rather than signing in again each time.
-
-### 2. Read with PostgREST
-
-Every request carries both headers:
-
-```http
-apikey: <publishable key>
-Authorization: Bearer <access_token>
-```
-
-Queries use PostgREST syntax under `/rest/v1/<table>`. Dates are text `YYYY-MM-DD`;
-times are minutes past midnight (`start_minutes`, `duration_minutes`).
+`GET /<table>?<query>` returns a JSON array. Queries use PostgREST syntax. Dates are text
+`YYYY-MM-DD`; times are minutes past midnight (`start_minutes`, `duration_minutes`).
 
 ```http
 # Lessons for January 2027, in diary order
-GET /rest/v1/lessons?date=gte.2027-01-01&date=lte.2027-01-31&order=date,start_minutes
+GET /lessons?date=gte.2027-01-01&date=lte.2027-01-31&order=date,start_minutes
 
 # Active pupils with their test dates
-GET /rest/v1/students?status=eq.active&select=uid,first_name,last_name,test_date,test_centre,theory_passed
+GET /students?status=eq.active&select=uid,first_name,last_name,test_date,test_centre,theory_passed
 
 # One pupil's syllabus progress (level 0–5), and the skill names to go with it
-GET /rest/v1/skill_progress?student_uid=eq.<uid>&select=skill_uid,level,updated_at
-GET /rest/v1/skills?select=uid,category,name&order=sort
+GET /skill_progress?student_uid=eq.<uid>&select=skill_uid,level,updated_at
+GET /skills?select=uid,category,name&order=sort
 
 # A pupil's mock tests and lesson recaps, newest first
-GET /rest/v1/mock_test_results?student_uid=eq.<uid>&order=taken_at.desc
-GET /rest/v1/lesson_recaps?student_uid=eq.<uid>&order=created_at.desc
+GET /mock_test_results?student_uid=eq.<uid>&order=taken_at.desc
+GET /lesson_recaps?student_uid=eq.<uid>&order=created_at.desc
 
 # Theory practice the pupil did on the pupil site
-GET /rest/v1/pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
+GET /pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
 ```
 
 There are no foreign keys between the cloud tables, so join in your own code by `uid`
@@ -107,16 +107,26 @@ There are no foreign keys between the cloud tables, so join in your own code by 
 
 Readable tables: `schools`, `instructors`, `students`, `lessons`, `skills`,
 `skill_progress`, `lesson_recaps`, `mock_test_results`, `pupil_theory_attempts`, and
-`instructor_backups` only when granted. Any write returns an error.
+`instructor_backups` (an empty list unless granted).
+
+| Status | Meaning |
+| --- | --- |
+| 200 with `[]` | No matching rows, or the grant has been revoked |
+| 400 | The query is wrong; the body says how |
+| 401 | Missing or wrong `x-api-key` |
+| 404 | Not one of the readable tables |
+| 405 | Anything but `GET` |
+| 429 | Over the rate limit; wait a minute |
+| 500 / 502 | Function secrets not set / the reader user couldn't sign in |
 
 ### The full diary (only with `include_backups`)
 
 ```http
 # Newest backup, without its (large) contents
-GET /rest/v1/instructor_backups?select=slot,saved_at,student_count,lesson_count&order=saved_at.desc&limit=1
+GET /instructor_backups?select=slot,saved_at,student_count,lesson_count&order=saved_at.desc&limit=1
 
 # Its contents
-GET /rest/v1/instructor_backups?slot=eq.<slot>&select=data
+GET /instructor_backups?slot=eq.<slot>&select=data
 ```
 
 `data` is the app's own export: `data.tables.<table>` holds the device's SQLite rows for
@@ -128,10 +138,11 @@ GET /rest/v1/instructor_backups?slot=eq.<slot>&select=data
 
 ### Rate limits
 
-PostgREST reads have no app-level limit; keep it reasonable (a few requests a minute is
-plenty). Supabase Auth limits sign-ins and token refreshes per IP — see Authentication →
-Rate Limits in the dashboard — so cache the access token for its lifetime and refresh it,
-don't sign in per request. Ask for only the columns you need; backup rows can be large.
+About 60 requests a minute; past that the function answers 429. (It counts per running
+instance, so this is approximate.) Supabase returns at most 1,000 rows a request by default:
+page with `limit` and `offset`. Ask only for the columns you need (`select=`), both because
+backup rows are large and because `students` holds dates of birth, licence numbers and
+addresses. The function logs the table and status of each request, never the query or results.
 
 ## Freshness: what is and isn't there
 

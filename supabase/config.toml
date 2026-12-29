@@ -1,0 +1,3 @@
+# Used by the Supabase CLI. reader-api checks its own x-api-key header instead of a JWT.
+[functions.reader-api]
+verify_jwt = false
