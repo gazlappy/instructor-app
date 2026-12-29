@@ -58,8 +58,8 @@ what it can see, edit `COLUMNS`, redeploy, and update the privacy notice to matc
    (from step 4, at least 32 characters), `READER_EMAIL` and `READER_PASSWORD` (from step 2).
 6. **Deploy the function.** Supabase → Edge Functions → *Deploy a new function* → *Via Editor*.
    Name it exactly `reader-api`, replace the sample code with
-   `supabase/functions/reader-api/index.ts`, and deploy. Then, in the function's settings, turn
-   **off** JWT verification: the function checks `x-api-key` itself, and Supabase would
+   `supabase/functions/reader-api/index.ts`, and deploy. Then, in the function's *Settings*
+   tab, turn **off** *Verify JWT with legacy secret* and save: the function checks `x-api-key` itself, and Supabase would
    otherwise refuse the helper first. (The CLI picks this up from `supabase/config.toml`.)
 
 To check it, open `https://rqcpirygsctjngeozgtl.supabase.co/functions/v1/reader-api/skills`
