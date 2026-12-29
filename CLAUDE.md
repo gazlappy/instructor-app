@@ -172,6 +172,8 @@ deletes their cloud rows, theory attempts included, on the next sync. The privac
 and password (`components/auth/auth-form.tsx`, shared by both apps): pupils can create an account,
 the instructor app cannot; "Forgot password?" emails a reset link (implicit flow, so it works across
 browsers), and `OPENED_FOR_PASSWORD_RESET` / `usePasswordRecovery` then show a new-password form.
+"Continue with Google" (`components/auth/google-button.tsx`, web only) shows itself only while the Google
+provider is on in Supabase.
 The instructor app opens only when signed in (`InstructorGate`), but a sign-in merely *stored* on the
 device is enough, so the diary still opens offline. Account emails go through custom SMTP (Resend),
 since Supabase's built-in mailer only delivers to project team members. The pupil site shares this codebase: `app.config.js` points expo-router at `src/pupil-app/` when

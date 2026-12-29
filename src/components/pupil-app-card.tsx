@@ -27,7 +27,7 @@ export function PupilAppCard({ student, onChange }: { student: Student; onChange
   const inviteMessage =
     `Hi ${student.firstName}, you can now see your lessons and progress, practise for your theory test and read our driving guides` +
     `${settings.schoolName ? ` with ${settings.schoolName}` : ''} at ${PUPIL_SITE_URL}. ` +
-    `Sign in with ${student.pupilEmail ?? email.trim()}. You'll get an email with a sign-in link.`;
+    `The first time, tap "Create your account" and use this email: ${student.pupilEmail ?? email.trim()}`;
 
   const invite = async () => {
     const address = email.trim().toLowerCase();

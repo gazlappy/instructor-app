@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
+import { GoogleButton } from '@/components/auth/google-button';
 import { ThemedText } from '@/components/themed-text';
 import { Field, FormInput } from '@/components/ui/form';
 import { Spacing } from '@/constants/theme';
@@ -198,6 +199,7 @@ export function AuthForm({
         busy={busy}
         onPress={submit}
       />
+      {mode !== 'forgot' && <GoogleButton redirectTo={redirectTo} onProblem={setProblem} />}
       <View style={styles.links}>
         {mode === 'signIn' ? (
           <>

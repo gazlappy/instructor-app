@@ -79,6 +79,23 @@ export async function signInWithPassword(email: string, password: string): Promi
   return error ? friendly(error.message) : null;
 }
 
+/** Whether Google sign-in is switched on for the project. Web only: it works by leaving the page. */
+export async function googleSignInAvailable(): Promise<boolean> {
+  if (Platform.OS !== 'web') return false;
+  try {
+    const response = await fetch(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_KEY } });
+    return response.ok && (await response.json()).external?.google === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Sends the browser to Google, which returns to `redirectTo` signed in. */
+export async function signInWithGoogle(redirectTo: string): Promise<string | null> {
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+  return error ? friendly(error.message) : null;
+}
+
 export type SignUpResult = { error: string } | { signedIn: boolean } | { alreadyRegistered: true };
 
 /** Creates an account. Unless email confirmation is off, it only becomes usable from the emailed link. */
