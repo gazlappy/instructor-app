@@ -1,8 +1,8 @@
 import { useFonts } from 'expo-font';
 import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { SQLiteProvider } from 'expo-sqlite';
-import { useCallback, useState } from 'react';
+import { SQLiteProvider, type SQLiteDatabase } from 'expo-sqlite';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
@@ -16,6 +16,7 @@ import { Colors, Spacing } from '@/constants/theme';
 import { DATABASE_NAME, migrateDb } from '@/db/schema';
 import { AppSettingsProvider, useAppColorScheme } from '@/hooks/app-settings';
 import { CloudSyncProvider } from '@/hooks/cloud-sync';
+import { canRetryDatabase, resetDatabaseRetries, retryDatabase } from '@/lib/database-retry';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -47,9 +48,31 @@ function ThemedNavigator() {
   );
 }
 
+async function openDatabase(db: SQLiteDatabase) {
+  await migrateDb(db);
+  resetDatabaseRetries();
+}
+
 /** Shown when the on-device database can't be opened, most often because another tab has it. */
 function DatabaseUnavailable({ error }: { error: Error }) {
   const otherTab = /access handle|NoModificationAllowed|locked/i.test(error.message);
+  const [retrying] = useState(() => otherTab && canRetryDatabase());
+
+  useEffect(() => (retrying ? retryDatabase() : undefined), [retrying]);
+
+  const tryAgain = () => {
+    resetDatabaseRetries();
+    window.location.reload();
+  };
+
+  if (retrying) {
+    return (
+      <ThemedView style={styles.unavailable}>
+        <ThemedText themeColor="textSecondary">Opening your diary…</ThemedText>
+      </ThemedView>
+    );
+  }
+
   return (
     <ThemedView style={styles.unavailable}>
       <View style={styles.unavailableCard}>
@@ -62,7 +85,7 @@ function DatabaseUnavailable({ error }: { error: Error }) {
             : error.message}
         </ThemedText>
         <View style={styles.unavailableButtons}>
-          <Chip label="Try again" selected onPress={() => window.location.reload()} />
+          <Chip label="Try again" selected onPress={tryAgain} />
         </View>
       </View>
     </ThemedView>
@@ -84,7 +107,7 @@ export default function RootLayout() {
       {dbError ? (
         <DatabaseUnavailable error={dbError} />
       ) : (
-        <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDb} onError={onDbError}>
+        <SQLiteProvider databaseName={DATABASE_NAME} onInit={openDatabase} onError={onDbError}>
           <AppSettingsProvider>
             <CloudSyncProvider>
               <ThemedNavigator />
