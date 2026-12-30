@@ -790,7 +790,7 @@ function CloudSection({ onRestored }: { onRestored: () => void }) {
             </ThemedText>
             <View style={styles.editorButtons}>
               <Chip label="Back up now" selected onPress={syncNow} />
-              <Chip label="Sign out" onPress={() => supabase.auth.signOut()} />
+              <Chip label="Sign out" onPress={() => supabase.auth.signOut({ scope: 'local' })} />
             </View>
             <BackupList onRestored={onRestored} />
           </>

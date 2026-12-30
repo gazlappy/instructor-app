@@ -5,6 +5,8 @@ import { SQLiteProvider, type SQLiteDatabase } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import '@/lib/database-release';
+
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { InstructorGate, PasswordResetGate } from '@/components/auth/instructor-gate';
 import { ThemedText } from '@/components/themed-text';
@@ -55,7 +57,8 @@ async function openDatabase(db: SQLiteDatabase) {
 
 /** Shown when the on-device database can't be opened, most often because another tab has it. */
 function DatabaseUnavailable({ error }: { error: Error }) {
-  const otherTab = /access handle|NoModificationAllowed|locked/i.test(error.message);
+  // Chrome's wording, then Safari's.
+  const otherTab = /access handle|NoModificationAllowed|locked|invalid ?state/i.test(error.message);
   const [retrying] = useState(() => otherTab && canRetryDatabase());
 
   useEffect(() => (retrying ? retryDatabase() : undefined), [retrying]);
