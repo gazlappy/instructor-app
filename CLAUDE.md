@@ -5,7 +5,7 @@
 A local-first diary and teaching app for UK driving instructors: lesson scheduling,
 pupil management with syllabus progress, theory-test practice, and illustrated
 teaching guides. Built for a multi-instructor school, but every device holds its own
-data — there is no backend yet.
+data, kept in step through the cloud (`docs/two-way-sync.md`).
 
 ## Stack
 
@@ -37,13 +37,19 @@ npx tsc --noEmit && npx expo lint
 Schema is versioned with `PRAGMA user_version`. The runner in `schema.ts` stamps the
 version after **each** step and re-runs the idempotent `CREATE TABLE IF NOT EXISTS`
 steps every launch, so a database whose version was stamped ahead of its actual schema
-heals itself. Current version: **9**.
+heals itself. Current version: **10**.
 
 Tables: `instructors`, `students`, `lessons`, `skills`, `skill_progress`, `settings`
 (key/value), `theory_attempts`, `lesson_recaps`, `mock_test_results`.
 
-Synced tables (`instructors`, `students`, `lessons`, `skills`, `mock_test_results`) carry a
-random `uid`, filled by an insert trigger, so records stay unique across devices in the cloud.
+Every synced row carries a `uid`, filled by an insert trigger, so records stay unique across
+devices; row `id`s differ between devices. Triggers note each change in `sync_changes`.
+
+**Transactions go through `exclusive()`** (`db/exclusive.ts`), which holds back the rest of the app
+meanwhile. Use only the handle it passes in: the shared one would wait forever.
+**Forms save only what was changed on them** (`updateChanged` in `queries.ts`, `saveSettings`), or a
+form left open would undo another device's change. A new column on a synced table must be added to
+`TABLES` in `db/sync/records.ts`, and to `publish_diary()` if pupils should see it.
 
 To add a column or table, append a `migrateToV{n}` function and add it to the
 `migrations` array — never edit an existing migration, since shipped databases have
@@ -98,6 +104,8 @@ In every bank, the correct option is index `0`; options are shuffled at quiz tim
 - **Dates** are stored ISO (`YYYY-MM-DD`, sortable) and displayed UK-style via
   `formatDateUK`. Times are minutes past midnight, formatted by `formatMinutes`
   honouring the 12/24-hour setting.
+- **Deleted elsewhere**: a record can vanish while its screen is open. Forms use `useLastPresent` and
+  say so when saving.
 - **Alerts**: use the helpers in `src/lib/alert.ts` — `Alert.alert` is a no-op on
   react-native-web.
 - **Navigation**: the bottom pill appears on every screen. Tab screens get it from the
@@ -152,22 +160,21 @@ commit the secret/service-role key). Run `supabase/schema.sql` in the SQL editor
 it — it is idempotent, and grants table access to signed-in users only.
 `supabase/schema.sql` defines the cloud tables and row-level security: instructors own their
 rows; a pupil reads only rows linked to the student whose `pupil_email` matches their sign-in.
-The instructor app pushes one way (it stays the master copy): `CloudSyncProvider`
-(`hooks/cloud-sync.tsx`) builds a snapshot (`db/cloud-sync.ts`) every 20s while signed in and
-uploads only when it changed, deleting cloud rows that vanished locally. Only students with a
-`pupil_email` (set by "Invite to pupil app" on their page) and their records leave the device;
-the whole pupil record is synced except the instructor's private notes (`students.notes`,
-`lessons.notes`) — pupils see everything about themselves, but never the diary or other pupils.
-The same provider also backs up the **whole** device database (`createBackup`, notes included)
-to the owner-only `instructor_backups` table (`db/cloud-backup.ts`): within a minute of a change,
-into this hour's and today's slot; hourly slots are pruned after 48 hours, daily after 90 days.
-**An empty device (no students and no lessons) never uploads or deletes anything** — a cleared
-browser would otherwise wipe the cloud — and instead offers the newest backup to restore
-(Settings → Cloud backup, and a banner on the Schedule, which also nags while signed out).
-Web data is browser storage, so it can vanish; the provider requests `navigator.storage.persist()`.
+The instructor's devices share one diary by two-way sync: read `docs/two-way-sync.md` before touching it.
+`CloudSyncProvider` (`hooks/cloud-sync.tsx`) syncs every 20s, on opening or leaving the app and on getting a
+signal; the merge is in `db/sync/`. The whole diary, private notes included, is in `diary_records`, reachable
+only by its owner through functions. `publish_diary()` copies out what pupils and helpers may see: students
+with a `pupil_email` (set by "Invite to pupil app" on their page) and their records, without the private notes
+(`students.notes`, `lessons.notes`) — pupils see everything about themselves, but never the diary or other pupils.
+Localhost and preview sites use a separate `test` diary and `test-` backups, and never publish (`IS_LIVE`).
+The provider also backs up the **whole** device database to the owner-only `instructor_backups` table
+(`db/cloud-backup.ts`) within a minute of a change, in slots per device: hourly ones are pruned after 48 hours,
+daily ones after 90 days. **An empty device never uploads or deletes anything**: it fills from the cloud, or
+offers the newest backup if the cloud has no diary. Web data is browser storage, so it can vanish; the provider
+requests `navigator.storage.persist()`.
 The pupil site has My lessons, Theory (the shared `components/theory-practice.tsx`, saving to
 `pupil_theory_attempts`) and Help (the instructor app's screen, reused). Removing a pupil's access
-deletes their cloud rows, theory attempts included, on the next sync. The privacy notice
+deletes their published rows, theory attempts included, on the next sync. The privacy notice
 (`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is email
 and password (`components/auth/auth-form.tsx`, shared by both apps): pupils can create an account,
 the instructor app cannot; "Forgot password?" emails a reset link (implicit flow, so it works across
@@ -193,11 +200,11 @@ A helper can be given limited access: the `reader-api` Edge Function
 signs in as a dedicated Supabase user and forwards GETs; that user's row in `data_readers` allows
 SELECT on one owner's rows, restrictive policies block every write, and backups need
 `include_backups`. With `can_book` it may also POST bookings and moves, which queue in `lesson_requests`
-until the instructor app applies them on its next sync (`db/lesson-requests.ts`), since the device is the master copy. Setup, API calls and revocation are in `docs/read-only-access.md`.
+until one of the instructor's devices carries them out on its next sync (`db/lesson-requests.ts`). Setup, API calls and revocation are in `docs/read-only-access.md`.
 
 ## Roadmap
 
 Payments and invoicing on top of the block-booking price structures already in
 Settings; expanding the question and sign banks; an unsaved-changes prompt when leaving
-a dirty form; and eventually a sync backend so a school shares one diary — the schema is
+a dirty form; and eventually several instructors' accounts sharing one school diary — the schema is
 instructor-aware throughout for exactly that.

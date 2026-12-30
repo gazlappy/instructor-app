@@ -39,7 +39,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'How long we keep it',
     body: [
-      'While you have access to this site. When your instructor removes your access, your record, lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself — your email address and your password, stored only in scrambled form that nobody can read — is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must, with a private backup of them, including your instructor’s own notes, held by Supabase in London. Only the school can open that backup; it is kept for up to 90 days after each change.',
+      'While you have access to this site. When your instructor removes your access, your record, lessons and progress are deleted from it the next time your instructor’s app updates, usually within a minute. Your sign-in account itself — your email address and your password, stored only in scrambled form that nobody can read — is deleted when you ask. Your driving school keeps its own lesson records separately, as any business must. They are held on your instructor’s devices and, so that those stay in step, in a private copy with Supabase in London, which includes your instructor’s own notes. Only the school can open that copy or its backups. If the school deletes your record, your details and your theory practice are cleared from both within about 90 days.',
     ],
   },
   {
@@ -77,7 +77,7 @@ export default function Privacy() {
             </View>
           ))}
           <ThemedText type="small" themeColor="textSecondary">
-            Last updated 29 December 2026.
+            Last updated 30 December 2026.
           </ThemedText>
         </ScrollView>
       </SafeAreaView>

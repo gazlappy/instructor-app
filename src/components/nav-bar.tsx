@@ -1,6 +1,6 @@
 import { usePathname, useRouter } from 'expo-router';
 import { type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ThemedText } from './themed-text';
 
@@ -52,6 +52,9 @@ export const navBarStyles = StyleSheet.create({
   },
 });
 
+/** Below this width the five sections only fit with less room around them. */
+const NARROW = 430;
+
 /** The bottom bar itself: an ink pill like the website's header. */
 export function NavPill({ children }: { children: ReactNode }) {
   const theme = useTheme();
@@ -65,8 +68,9 @@ export function NavPill({ children }: { children: ReactNode }) {
 /** How one section looks in the bar; the active one is a red pill, like the website's button. */
 export function NavButtonFace({ label, active }: { label: ReactNode; active: boolean }) {
   const theme = useTheme();
+  const { width } = useWindowDimensions();
   return (
-    <View style={[navBarStyles.button, active && { backgroundColor: theme.tint }]}>
+    <View style={[navBarStyles.button, width < NARROW && styles.narrow, active && { backgroundColor: theme.tint }]}>
       <ThemedText
         type={active ? 'smallBold' : 'small'}
         style={{ color: active ? theme.onTint : theme.navText }}>
@@ -124,6 +128,9 @@ export function GlobalNavBar() {
 }
 
 const styles = StyleSheet.create({
+  narrow: {
+    paddingHorizontal: Spacing.two,
+  },
   // Keeps the ink pill visible on the dark theme's ink background.
   pillEdge: {
     borderWidth: 1,

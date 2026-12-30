@@ -17,7 +17,29 @@ export const OPENED_FOR_PASSWORD_RESET =
   typeof window !== 'undefined' &&
   /type=recovery/.test(window.location.hash);
 
+const TIME_LIMIT_MS = 3 * 60_000;
+
+/**
+ * Android and iOS set no time limit of their own, so a connection that dies silently would hold up
+ * the request, and every later sync, until the app is restarted.
+ */
+const fetchWithLimit: typeof fetch = async (input, init) => {
+  const controller = new AbortController();
+  // Left running, since the reply may also stall partway.
+  setTimeout(() => controller.abort(), TIME_LIMIT_MS);
+  const cancel = () => controller.abort();
+  if (init?.signal?.aborted) cancel();
+  init?.signal?.addEventListener('abort', cancel);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted && !init?.signal?.aborted) throw new TypeError('The connection timed out.');
+    throw error;
+  }
+};
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: fetchWithLimit },
   auth: {
     storage: Platform.OS === 'web' ? undefined : AsyncStorage,
     autoRefreshToken: true,

@@ -1,5 +1,7 @@
 import { type SQLiteDatabase } from 'expo-sqlite';
 
+import { exclusive } from './exclusive';
+import { noteReplaced } from './sync/notices';
 import type { LessonType } from './types';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -124,14 +126,34 @@ export async function getSettings(db: SQLiteDatabase): Promise<AppSettings> {
   };
 }
 
-export async function saveSettings(db: SQLiteDatabase, settings: AppSettings): Promise<void> {
-  for (const [key, value] of Object.entries(settings)) {
-    await db.runAsync(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-      key,
-      typeof value === 'object' ? JSON.stringify(value) : String(value)
-    );
-  }
+const store = (value: unknown) => (typeof value === 'object' ? JSON.stringify(value) : String(value));
+
+export const sameSetting = (a: unknown, b: unknown) => store(a) === store(b);
+
+/**
+ * Saves the settings in `changes` and no others. `opened` is what each was when the instructor began
+ * changing it: one that another device has changed since is still replaced, but leaves a notice.
+ */
+export async function saveSettings(
+  db: SQLiteDatabase,
+  changes: Partial<AppSettings>,
+  opened: Partial<AppSettings>
+): Promise<void> {
+  await exclusive(db, async (tx) => {
+    const current = await getSettings(tx);
+    for (const key of Object.keys(changes) as (keyof AppSettings)[]) {
+      const value = changes[key];
+      if (value === undefined || sameSetting(value, current[key])) continue;
+      const write = () =>
+        tx.runAsync(
+          'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+          key,
+          store(value)
+        );
+      if (sameSetting(current[key], opened[key])) await write();
+      else await noteReplaced(tx, { kind: 'setting', uid: key }, ['value'], write);
+    }
+  });
 }
 
 /** Every lesson length that can be toggled on in Settings. */

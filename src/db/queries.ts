@@ -1,5 +1,7 @@
 import { type SQLiteDatabase } from 'expo-sqlite';
 
+import { exclusive } from './exclusive';
+import { noteReplaced } from './sync/notices';
 import type {
   Instructor,
   Lesson,
@@ -25,6 +27,48 @@ import type {
 
 // --- instructors ---
 
+type ColumnChange = [column: string, next: string | number | null, original: string | number | null];
+
+const KINDS = { instructors: 'instructor', students: 'student', lessons: 'lesson' } as const;
+
+/**
+ * Saves only what a form changed since it was opened, so a form left open can't undo what another
+ * device changed meanwhile. Each group of columns is saved whole if any of it changed. If that
+ * replaces something the form never showed, a notice says what. Returns false if the record is no
+ * longer there.
+ */
+async function updateChanged(
+  db: SQLiteDatabase,
+  table: keyof typeof KINDS,
+  id: number,
+  groups: ColumnChange[][]
+): Promise<boolean> {
+  const changed = groups.filter((group) => group.some(([, next, original]) => next !== original)).flat();
+  if (changed.length === 0) {
+    return (await db.getFirstAsync(`SELECT id FROM ${table} WHERE id = ?`, id)) !== null;
+  }
+  return exclusive(db, async (tx) => {
+    const now = await tx.getFirstAsync<Record<string, string | number | null> & { uid: string }>(
+      `SELECT * FROM ${table} WHERE id = ?`,
+      id
+    );
+    if (!now) return false;
+    const save = () =>
+      tx.runAsync(
+        `UPDATE ${table} SET ${changed.map(([column]) => `${column} = ?`).join(', ')} WHERE id = ?`,
+        ...changed.map(([, next]) => next),
+        id
+      );
+    const unseen = changed.filter(([column, next, original]) => now[column] !== original && now[column] !== next);
+    if (unseen.length === 0) await save();
+    else {
+      const fields = unseen.map(([column]) => column.replace(/_id$/, ''));
+      await noteReplaced(tx, { kind: KINDS[table], uid: now.uid }, fields, save);
+    }
+    return true;
+  });
+}
+
 export function listInstructors(db: SQLiteDatabase, includeArchived = false): Promise<Instructor[]> {
   return db.getAllAsync<Instructor>(
     `SELECT id, name, color, phone, email, archived FROM instructors
@@ -46,19 +90,16 @@ export async function createInstructor(
   return result.lastInsertRowId;
 }
 
-export async function updateInstructor(
+export function updateInstructor(
   db: SQLiteDatabase,
-  id: number,
-  input: { name: string; color: string; phone?: string | null; email?: string | null }
-): Promise<void> {
-  await db.runAsync(
-    'UPDATE instructors SET name = ?, color = ?, phone = ?, email = ? WHERE id = ?',
-    input.name,
-    input.color,
-    input.phone ?? null,
-    input.email ?? null,
-    id
-  );
+  original: Instructor,
+  input: { name: string; color: string; phone: string | null }
+): Promise<boolean> {
+  return updateChanged(db, 'instructors', original.id, [
+    [['name', input.name, original.name]],
+    [['color', input.color, original.color]],
+    [['phone', input.phone, original.phone]],
+  ]);
 }
 
 export async function setInstructorArchived(db: SQLiteDatabase, id: number, archived: boolean): Promise<void> {
@@ -180,15 +221,26 @@ export async function createStudent(db: SQLiteDatabase, input: StudentInput): Pr
   return result.lastInsertRowId;
 }
 
-export async function updateStudent(db: SQLiteDatabase, id: number, input: StudentInput): Promise<void> {
-  await db.runAsync(
-    `UPDATE students SET instructor_id = ?, first_name = ?, last_name = ?, phone = ?, email = ?,
-       pickup_address = ?, date_of_birth = ?, licence_number = ?, transmission = ?,
-       theory_passed = ?, theory_test_date = ?, test_date = ?, test_centre = ?,
-       emergency_contact = ?, status = ?, notes = ? WHERE id = ?`,
-    ...studentParams(input),
-    id
-  );
+/** Returns false if the student has been deleted, for example on another device. */
+export function updateStudent(db: SQLiteDatabase, original: Student, input: StudentInput): Promise<boolean> {
+  return updateChanged(db, 'students', original.id, [
+    [['instructor_id', input.instructorId, original.instructorId]],
+    [['first_name', input.firstName, original.firstName]],
+    [['last_name', input.lastName, original.lastName]],
+    [['phone', input.phone ?? null, original.phone]],
+    [['email', input.email ?? null, original.email]],
+    [['pickup_address', input.pickupAddress ?? null, original.pickupAddress]],
+    [['date_of_birth', input.dateOfBirth ?? null, original.dateOfBirth]],
+    [['licence_number', input.licenceNumber ?? null, original.licenceNumber]],
+    [['transmission', input.transmission, original.transmission]],
+    [['theory_passed', input.theoryPassed ? 1 : 0, original.theoryPassed]],
+    [['theory_test_date', input.theoryTestDate ?? null, original.theoryTestDate]],
+    [['test_date', input.testDate ?? null, original.testDate]],
+    [['test_centre', input.testCentre ?? null, original.testCentre]],
+    [['emergency_contact', input.emergencyContact ?? null, original.emergencyContact]],
+    [['status', input.status, original.status]],
+    [['notes', input.notes ?? null, original.notes]],
+  ]);
 }
 
 /** Lesson totals for a student's detail page. */
@@ -325,22 +377,24 @@ export async function createLesson(db: SQLiteDatabase, input: LessonInput): Prom
   return result.lastInsertRowId;
 }
 
-export async function updateLesson(db: SQLiteDatabase, id: number, input: LessonInput): Promise<void> {
-  await db.runAsync(
-    `UPDATE lessons SET student_id = ?, instructor_id = ?, date = ?, start_minutes = ?, duration_minutes = ?,
-       type = ?, pickup_location = ?, notes = ?, status = ?, cancellation_reason = ? WHERE id = ?`,
-    input.studentId,
-    input.instructorId,
-    input.date,
-    input.startMinutes,
-    input.durationMinutes,
-    input.type,
-    input.pickupLocation ?? null,
-    input.notes ?? null,
-    input.status,
-    input.cancellationReason ?? null,
-    id
-  );
+/** Returns false if the lesson has been deleted, for example on another device. */
+export function updateLesson(db: SQLiteDatabase, original: Lesson, input: LessonInput): Promise<boolean> {
+  return updateChanged(db, 'lessons', original.id, [
+    [['student_id', input.studentId, original.studentId]],
+    [['instructor_id', input.instructorId, original.instructorId]],
+    [
+      ['date', input.date, original.date],
+      ['start_minutes', input.startMinutes, original.startMinutes],
+      ['duration_minutes', input.durationMinutes, original.durationMinutes],
+    ],
+    [['type', input.type, original.type]],
+    [['pickup_location', input.pickupLocation ?? null, original.pickupLocation]],
+    [['notes', input.notes ?? null, original.notes]],
+    [
+      ['status', input.status, original.status],
+      ['cancellation_reason', input.cancellationReason ?? null, original.cancellationReason],
+    ],
+  ]);
 }
 
 export async function moveLesson(
@@ -416,7 +470,9 @@ export async function createTheoryAttempt(
   }
 ): Promise<void> {
   await db.runAsync(
-    'INSERT INTO theory_attempts (student_id, score, total, mode, topic, wrong_json) VALUES (?, ?, ?, ?, ?, ?)',
+    // The student may have been deleted on another device during the test.
+    `INSERT INTO theory_attempts (student_id, score, total, mode, topic, wrong_json)
+     VALUES ((SELECT id FROM students WHERE id = ?), ?, ?, ?, ?, ?)`,
     input.studentId,
     input.score,
     input.total,
@@ -433,7 +489,7 @@ export async function listTheoryAttempts(db: SQLiteDatabase, limit = 15): Promis
             s.first_name AS studentFirstName, s.last_name AS studentLastName
      FROM theory_attempts t
      LEFT JOIN students s ON s.id = t.student_id
-     ORDER BY t.id DESC LIMIT ?`,
+     ORDER BY t.taken_at DESC, t.id DESC LIMIT ?`,
     limit
   );
   return rows.map(({ wrongJson, ...row }) => ({
@@ -453,18 +509,51 @@ export async function getLessonRecap(db: SQLiteDatabase, lessonId: number): Prom
   return { ...row, skillIds: JSON.parse(row.skillIds) as number[] };
 }
 
-export async function upsertLessonRecap(
+/**
+ * Saves the parts of a recap that changed, on top of what another device did to it since the form
+ * was opened. Returns false if the lesson is no longer there.
+ */
+export function saveLessonRecap(
   db: SQLiteDatabase,
+  original: LessonRecap | null,
   input: { lessonId: number; note: string | null; skillIds: number[] }
-): Promise<void> {
-  await db.runAsync(
-    `INSERT INTO lesson_recaps (lesson_id, note, skill_ids, created_at)
-     VALUES (?, ?, ?, datetime('now', 'localtime'))
-     ON CONFLICT (lesson_id) DO UPDATE SET note = excluded.note, skill_ids = excluded.skill_ids`,
-    input.lessonId,
-    input.note,
-    JSON.stringify(input.skillIds)
-  );
+): Promise<boolean> {
+  return exclusive(db, async (tx) => {
+    const lesson = await tx.getFirstAsync<{ uid: string }>('SELECT uid FROM lessons WHERE id = ?', input.lessonId);
+    if (!lesson) return false;
+    const now = await getLessonRecap(tx, input.lessonId);
+    if (!now) {
+      await tx.runAsync(
+        `INSERT INTO lesson_recaps (lesson_id, note, skill_ids, created_at)
+         VALUES (?, ?, ?, datetime('now', 'localtime'))`,
+        input.lessonId,
+        input.note,
+        JSON.stringify(input.skillIds)
+      );
+      return true;
+    }
+
+    const opened = { note: original?.note ?? null, skillIds: original?.skillIds ?? [] };
+    const note = input.note === opened.note ? now.note : input.note;
+    const skillIds = [
+      ...now.skillIds.filter((id) => !opened.skillIds.includes(id) || input.skillIds.includes(id)),
+      ...input.skillIds.filter((id) => !opened.skillIds.includes(id) && !now.skillIds.includes(id)),
+    ];
+    if (note === now.note && JSON.stringify(skillIds) === JSON.stringify(now.skillIds)) return true;
+    const save = () =>
+      tx.runAsync(
+        'UPDATE lesson_recaps SET note = ?, skill_ids = ? WHERE lesson_id = ?',
+        note,
+        JSON.stringify(skillIds),
+        input.lessonId
+      );
+    if (now.note && now.note !== opened.note && now.note !== note) {
+      await noteReplaced(tx, { kind: 'recap', uid: lesson.uid }, ['note'], save);
+    } else {
+      await save();
+    }
+    return true;
+  });
 }
 
 export async function listRecapsForStudent(
@@ -487,6 +576,7 @@ export async function listRecapsForStudent(
 
 // --- mock driving tests ---
 
+/** Returns null if the student is no longer there. */
 export async function createMockTestResult(
   db: SQLiteDatabase,
   input: {
@@ -495,7 +585,8 @@ export async function createMockTestResult(
     faults: MockFaultEntry[];
     notes: string | null;
   }
-): Promise<number> {
+): Promise<number | null> {
+  if (!(await getStudent(db, input.studentId))) return null;
   const drivingFaults = input.faults.reduce((sum, f) => sum + f.driving, 0);
   const seriousFaults = input.faults.filter((f) => f.serious).length;
   const dangerousFaults = input.faults.filter((f) => f.dangerous).length;
@@ -523,7 +614,8 @@ export async function listMockTestsForStudent(
     `SELECT id, student_id AS studentId, taken_at AS takenAt, result,
             driving_faults AS drivingFaults, serious_faults AS seriousFaults,
             dangerous_faults AS dangerousFaults, faults_json AS faultsJson, notes
-     FROM mock_test_results WHERE student_id = ? ORDER BY id DESC LIMIT ?`,
+     FROM mock_test_results WHERE student_id = ?
+     ORDER BY taken_at DESC, id DESC LIMIT ?`,
     studentId,
     limit
   );
@@ -536,8 +628,11 @@ export async function deleteMockTestResult(db: SQLiteDatabase, id: number): Prom
 
 // --- syllabus (skills) management ---
 
+/** Keeps each category in one piece, even where two devices numbered new skills alike. */
+const SKILL_ORDER = 'MIN(sk.sort) OVER (PARTITION BY sk.category), sk.category, sk.sort, sk.uid';
+
 export function listSkills(db: SQLiteDatabase): Promise<Skill[]> {
-  return db.getAllAsync<Skill>('SELECT id, category, name, sort FROM skills ORDER BY sort');
+  return db.getAllAsync<Skill>(`SELECT sk.id, sk.category, sk.name, sk.sort FROM skills sk ORDER BY ${SKILL_ORDER}`);
 }
 
 export async function renameSkill(db: SQLiteDatabase, id: number, name: string): Promise<void> {
@@ -570,21 +665,20 @@ export async function addSkill(db: SQLiteDatabase, category: string, name: strin
   await db.runAsync('INSERT INTO skills (category, name, sort) VALUES (?, ?, ?)', category, name, newSort);
 }
 
+async function renumberSkills(db: SQLiteDatabase, inOrder: Skill[]): Promise<void> {
+  for (const [sort, skill] of inOrder.entries()) {
+    if (skill.sort !== sort) await db.runAsync('UPDATE skills SET sort = ? WHERE id = ?', sort, skill.id);
+  }
+}
+
 /** Swaps a skill with its neighbour within the same category. */
 export async function moveSkill(db: SQLiteDatabase, id: number, direction: -1 | 1): Promise<void> {
   const rows = await listSkills(db);
   const index = rows.findIndex((s) => s.id === id);
-  if (index === -1) return;
-  const skill = rows[index];
-  for (let i = index + direction; i >= 0 && i < rows.length; i += direction) {
-    if (rows[i].category === skill.category) {
-      const neighbour = rows[i];
-      await db.runAsync('UPDATE skills SET sort = ? WHERE id = ?', neighbour.sort, skill.id);
-      await db.runAsync('UPDATE skills SET sort = ? WHERE id = ?', skill.sort, neighbour.id);
-      return;
-    }
-    break; // hit another category — already at the edge
-  }
+  const other = rows[index + direction];
+  if (index === -1 || other?.category !== rows[index].category) return;
+  [rows[index], rows[index + direction]] = [other, rows[index]];
+  await renumberSkills(db, rows);
 }
 
 /** Moves a whole category block up/down and resequences every sort value. */
@@ -603,12 +697,7 @@ export async function moveSkillCategory(
   if (index === -1 || target < 0 || target >= order.length) return;
   [order[index], order[target]] = [order[target], order[index]];
 
-  let sort = 0;
-  for (const cat of order) {
-    for (const row of rows.filter((r) => r.category === cat)) {
-      await db.runAsync('UPDATE skills SET sort = ? WHERE id = ?', sort++, row.id);
-    }
-  }
+  await renumberSkills(db, order.flatMap((cat) => rows.filter((r) => r.category === cat)));
 }
 
 // --- skill progress ---
@@ -618,7 +707,7 @@ export function getProgressForStudent(db: SQLiteDatabase, studentId: number): Pr
     `SELECT sk.id AS skillId, sk.category, sk.name, COALESCE(sp.level, 0) AS level
      FROM skills sk
      LEFT JOIN skill_progress sp ON sp.skill_id = sk.id AND sp.student_id = ?
-     ORDER BY sk.sort`,
+     ORDER BY ${SKILL_ORDER}`,
     studentId
   );
 }
@@ -662,72 +751,4 @@ export function getInvitedStudentByUid(
      FROM students WHERE uid = ? AND pupil_email IS NOT NULL AND pupil_email != ''`,
     uid
   );
-}
-
-const ASSISTANT_NOTICES_KEY = 'assistantNotices';
-
-/** What the assistant did to the diary, kept until the instructor dismisses it. */
-export async function listAssistantNotices(db: SQLiteDatabase): Promise<string[]> {
-  const row = await db.getFirstAsync<{ value: string }>(
-    'SELECT value FROM settings WHERE key = ?',
-    ASSISTANT_NOTICES_KEY
-  );
-  return row ? (JSON.parse(row.value) as string[]) : [];
-}
-
-export async function addAssistantNotice(db: SQLiteDatabase, notice: string): Promise<void> {
-  const notices = [...(await listAssistantNotices(db)), notice].slice(-20);
-  await db.runAsync(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-    ASSISTANT_NOTICES_KEY,
-    JSON.stringify(notices)
-  );
-}
-
-export async function clearAssistantNotices(db: SQLiteDatabase): Promise<void> {
-  await db.runAsync('DELETE FROM settings WHERE key = ?', ASSISTANT_NOTICES_KEY);
-}
-
-/** Local rows the cloud mirrors. Only pupils invited to the pupil app (and their records) leave the device. */
-export async function getCloudSnapshotRows(db: SQLiteDatabase) {
-  const invited = "s.pupil_email IS NOT NULL AND s.pupil_email != ''";
-  const [school, instructors, skills, students, lessons, progress, recaps, mockTests] = await Promise.all([
-    db.getFirstAsync<{ value: string }>("SELECT value FROM settings WHERE key = 'schoolName'"),
-    db.getAllAsync<{ uid: string; name: string; color: string }>('SELECT uid, name, color FROM instructors'),
-    db.getAllAsync<{ id: number; uid: string; category: string; name: string; sort: number }>(
-      'SELECT id, uid, category, name, sort FROM skills'
-    ),
-    db.getAllAsync<Record<string, unknown>>(
-      // Everything on the pupil's record except the instructor's private notes: pupils see it all.
-      `SELECT s.uid, i.uid AS instructor_uid, s.first_name, s.last_name, s.phone, s.email,
-              s.pickup_address, s.date_of_birth, s.licence_number, s.transmission,
-              s.theory_passed, s.theory_test_date, s.test_date, s.test_centre, s.status, s.pupil_email
-       FROM students s LEFT JOIN instructors i ON i.id = s.instructor_id
-       WHERE ${invited}`
-    ),
-    db.getAllAsync<Record<string, unknown>>(
-      `SELECT l.uid, s.uid AS student_uid, i.uid AS instructor_uid, l.date, l.start_minutes,
-              l.duration_minutes, l.type, l.pickup_location, l.status, l.cancellation_reason
-       FROM lessons l JOIN students s ON s.id = l.student_id
-       LEFT JOIN instructors i ON i.id = l.instructor_id
-       WHERE ${invited}`
-    ),
-    db.getAllAsync<Record<string, unknown>>(
-      `SELECT s.uid AS student_uid, k.uid AS skill_uid, p.level, p.updated_at
-       FROM skill_progress p JOIN students s ON s.id = p.student_id JOIN skills k ON k.id = p.skill_id
-       WHERE ${invited}`
-    ),
-    db.getAllAsync<{ lesson_uid: string; student_uid: string; note: string | null; skill_ids: string; created_at: string }>(
-      `SELECT l.uid AS lesson_uid, s.uid AS student_uid, r.note, r.skill_ids, r.created_at
-       FROM lesson_recaps r JOIN lessons l ON l.id = r.lesson_id JOIN students s ON s.id = l.student_id
-       WHERE ${invited}`
-    ),
-    db.getAllAsync<Record<string, unknown> & { faults_json: string }>(
-      `SELECT m.uid, s.uid AS student_uid, m.taken_at, m.result, m.driving_faults, m.serious_faults,
-              m.dangerous_faults, m.faults_json, m.notes
-       FROM mock_test_results m JOIN students s ON s.id = m.student_id
-       WHERE ${invited}`
-    ),
-  ]);
-  return { schoolName: school?.value ?? '', instructors, skills, students, lessons, progress, recaps, mockTests };
 }

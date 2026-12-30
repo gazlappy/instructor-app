@@ -20,7 +20,7 @@ helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--
   and hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
 - **Booking and moving** (only if the grant sets `can_book`): the `POST` calls the database
   function `request_lesson`, which checks the request and queues it in `lesson_requests`. The
-  instructor app holds the master diary, so it does the work: at its next sync it checks for
+  instructor app does the work: whichever of Bob's devices syncs next checks for
   clashes (uninvited pupils' lessons included), working hours and stale moves, changes the diary
   or refuses, records the outcome, and tells Bob in a banner on the Schedule. The helper can't
   cancel, delete or edit lessons, or touch pupils' records.
@@ -197,8 +197,8 @@ GET /instructor_backups?slot=eq.<slot>&select=data
 `instructors`, `skills`, `students`, `lessons`, `lesson_recaps`, `skill_progress`,
 `theory_attempts`, `mock_test_results` and `settings` (key/value) — keyed by local integer `id`s
 (`lessons.student_id` → `students.id`), **including** the instructor's private
-`notes` and every pupil, invited or not. Slots are `hour:YYYY-MM-DDTHH` and
-`day:YYYY-MM-DD`.
+`notes` and every pupil, invited or not. Slots are `hour:YYYY-MM-DDTHH:<device>` and
+`day:YYYY-MM-DD:<device>`; ones starting `test-` come from test copies of the app and are not the real diary.
 
 ### Rate limits
 
@@ -208,18 +208,19 @@ page with `limit` and `offset`. Ask only for the columns you need. The function 
 
 ## Freshness: what is and isn't there
 
-The instructor app on Bob's device is the master copy. The cloud only changes while that
-app is **open and signed in** with a connection:
+Bob's devices share one diary (`docs/two-way-sync.md`), kept in tables the helper can never read.
+The tables below are a published copy, which changes only while one of Bob's devices has the app
+**open and signed in** with a connection:
 
-- **Synced tables** are refreshed every 20 seconds when something changed, and rows
-  deleted on the device are deleted from the cloud too.
+- **Synced tables** are refreshed within about 20 seconds of a change on that device, and rows
+  deleted from the diary are deleted here too.
 - They hold only **invited pupils** — students given a pupil-app email on their page —
   plus those pupils' lessons, progress, recaps and mock tests. `instructors`, `skills` and
   `schools` are always there. Pupils who aren't invited, and the instructor's private notes
   (`students.notes`, `lessons.notes`), are **never** in these tables.
 - **Backups** hold the whole diary, notes and uninvited pupils included, and are written
-  within a minute of a change: one row for the current hour (kept 48 hours) and one for
-  the day (kept 90 days). They are the only place the full diary exists off the device.
+  within a minute of a change: for each device, one row for the current hour (kept 48 hours) and one for
+  the day (kept 90 days).
 - While the app is closed, signed out or offline, nothing updates; changes made then
   arrive the next time it's open and online. A device with no students and no lessons
   never uploads anything, so a wiped browser can't empty the cloud.

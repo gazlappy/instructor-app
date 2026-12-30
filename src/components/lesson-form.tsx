@@ -57,6 +57,8 @@ export function LessonForm({
   const { data: instructors } = useQuery((db) => listInstructors(db));
   const { settings } = useAppSettings();
 
+  // The lesson as this form took it in, so saving writes only what was changed here.
+  const [original, setOriginal] = useState(existing);
   const [studentId, setStudentId] = useState<number | null>(existing?.studentId ?? initialStudentId ?? null);
   const [instructorId, setInstructorId] = useState<number | null>(existing?.instructorId ?? null);
   const [date, setDate] = useState(existing?.date ?? initialDate ?? todayKey());
@@ -85,6 +87,10 @@ export function LessonForm({
     setSyncedStatus(existing.status);
     setStatus(existing.status);
     setCancellationReason(existing.cancellationReason ?? '');
+    setOriginal(
+      (current) =>
+        current && { ...current, status: existing.status, cancellationReason: existing.cancellationReason }
+    );
   }
 
   const selectableStudents = useMemo(
@@ -145,9 +151,24 @@ export function LessonForm({
     };
 
     const doSave = async () => {
-      if (existing) {
-        await updateLesson(db, existing.id, input);
-        router.back();
+      if (original) {
+        if (await updateLesson(db, original, input)) {
+          router.back();
+          return;
+        }
+        confirmDestructive(
+          'This lesson was deleted',
+          'It was deleted on another device while you had it open. Book it again with these details?',
+          'Book again',
+          async () => {
+            try {
+              await createLesson(db, input);
+              router.back();
+            } catch {
+              showAlert('Couldn’t book it again', 'The student may have been deleted too.');
+            }
+          }
+        );
         return;
       }
       await createLesson(db, input);

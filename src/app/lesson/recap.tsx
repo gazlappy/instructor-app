@@ -15,13 +15,14 @@ import {
   getLessonRecap,
   getProgressForStudent,
   getStudent,
+  saveLessonRecap,
   setLessonStatus,
   setSkillLevel,
-  upsertLessonRecap,
 } from '@/db/queries';
 import { SKILL_LEVELS, type Lesson, type LessonRecap, type SkillProgressRow } from '@/db/types';
-import { useQuery } from '@/db/use-query';
+import { useLastPresent, useQuery } from '@/db/use-query';
 import { useTheme } from '@/hooks/use-theme';
+import { showAlert } from '@/lib/alert';
 import { formatDateUK } from '@/lib/dates';
 
 /**
@@ -44,13 +45,15 @@ export default function LessonRecapScreen() {
     return { lesson, student, progress, recap };
   }, [lessonId]);
 
-  if (!data?.student) return <ThemedView style={styles.container} />;
+  const shown = useLastPresent(data?.student ? data : null);
+
+  if (!shown?.student) return <ThemedView style={styles.container} />;
   return (
     <RecapForm
-      lesson={data.lesson}
-      studentName={`${data.student.firstName} ${data.student.lastName}`}
-      progress={data.progress}
-      recap={data.recap}
+      lesson={shown.lesson}
+      studentName={`${shown.student.firstName} ${shown.student.lastName}`}
+      progress={shown.progress}
+      recap={shown.recap}
     />
   );
 }
@@ -70,6 +73,8 @@ function RecapForm({
   const router = useRouter();
   const theme = useTheme();
 
+  // The recap as this form opened it, so saving writes only what was changed here.
+  const [original] = useState(recap);
   const [covered, setCovered] = useState<Set<number>>(() => new Set(recap?.skillIds ?? []));
   const [levels, setLevels] = useState<Map<number, number>>(() => new Map());
   const [note, setNote] = useState(recap?.note ?? '');
@@ -100,11 +105,15 @@ function RecapForm({
   };
 
   const save = async () => {
-    await upsertLessonRecap(db, {
+    const saved = await saveLessonRecap(db, original, {
       lessonId: lesson.id,
       note: note.trim() || null,
       skillIds: [...covered],
     });
+    if (!saved) {
+      showAlert('This lesson was deleted', 'It was deleted on another device, so the recap can’t be saved.');
+      return;
+    }
     if (lesson.status !== 'completed') await setLessonStatus(db, lesson.id, 'completed');
     for (const [skillId, level] of levels) {
       const original = progress.find((row) => row.skillId === skillId);

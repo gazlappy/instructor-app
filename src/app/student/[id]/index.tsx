@@ -113,6 +113,15 @@ export default function StudentDetailScreen() {
     return Math.round((total / (progress.length * MAX_SKILL_LEVEL)) * 100);
   }, [progress]);
 
+  if (student === null) {
+    return (
+      <ThemedView style={styles.container}>
+        <ThemedText themeColor="textSecondary" style={styles.gone}>
+          This student is no longer in your diary.
+        </ThemedText>
+      </ThemedView>
+    );
+  }
   if (!student) return <ThemedView style={styles.container} />;
 
   const age = student.dateOfBirth ? ageFromDob(student.dateOfBirth) : null;
@@ -386,6 +395,9 @@ export default function StudentDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  gone: {
+    padding: Spacing.four,
+  },
   container: {
     flex: 1,
   },

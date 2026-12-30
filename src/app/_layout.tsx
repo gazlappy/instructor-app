@@ -15,6 +15,7 @@ import { Chip } from '@/components/ui/chip';
 import { DISPLAY_FONT, FONT_ASSETS } from '@/constants/fonts';
 import { navigationTheme } from '@/constants/navigation-theme';
 import { Colors, Spacing } from '@/constants/theme';
+import { installGate } from '@/db/exclusive';
 import { DATABASE_NAME, migrateDb } from '@/db/schema';
 import { AppSettingsProvider, useAppColorScheme } from '@/hooks/app-settings';
 import { CloudSyncProvider } from '@/hooks/cloud-sync';
@@ -51,6 +52,7 @@ function ThemedNavigator() {
 }
 
 async function openDatabase(db: SQLiteDatabase) {
+  installGate(db);
   await migrateDb(db);
   resetDatabaseRetries();
 }

@@ -11,7 +11,7 @@ import { FormInput } from '@/components/ui/form';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { createMockTestResult, getStudent } from '@/db/queries';
 import { MOCK_TEST_DRIVING_FAULT_LIMIT, MOCK_TEST_ITEMS, type MockFaultEntry } from '@/db/types';
-import { useQuery } from '@/db/use-query';
+import { useLastPresent, useQuery } from '@/db/use-query';
 import { useTheme } from '@/hooks/use-theme';
 import { showAlert } from '@/lib/alert';
 
@@ -66,7 +66,8 @@ export default function MockTestScreen() {
   const router = useRouter();
   const theme = useTheme();
 
-  const { data: student } = useQuery((db) => getStudent(db, studentId), [studentId]);
+  const { data } = useQuery((db) => getStudent(db, studentId), [studentId]);
+  const student = useLastPresent(data);
 
   const [marks, setMarks] = useState<Map<string, ItemMarks>>(() => new Map());
   const [notes, setNotes] = useState('');
@@ -98,12 +99,16 @@ export default function MockTestScreen() {
       const mark = marks.get(item) ?? NO_MARKS;
       return { item, driving: mark.driving, serious: mark.serious, dangerous: mark.dangerous };
     });
-    await createMockTestResult(db, {
+    const saved = await createMockTestResult(db, {
       studentId,
       result: failed ? 'fail' : 'pass',
       faults,
       notes: notes.trim() || null,
     });
+    if (saved === null) {
+      showAlert('This student was deleted', 'They were deleted on another device, so the mock test can’t be saved.');
+      return;
+    }
     showAlert(
       failed ? 'Recorded — not a pass this time' : 'Recorded — that was a pass!',
       `${totals.driving} driving, ${totals.serious} serious, ${totals.dangerous} dangerous.`

@@ -29,6 +29,8 @@ export function StudentForm({ existing }: { existing?: Student }) {
   const theme = useTheme();
   const { data: instructors } = useQuery((db) => listInstructors(db));
 
+  // The record as this form opened it, so saving writes only what was changed here.
+  const [original] = useState(existing);
   const [firstName, setFirstName] = useState(existing?.firstName ?? '');
   const [lastName, setLastName] = useState(existing?.lastName ?? '');
   const [instructorId, setInstructorId] = useState<number | null>(existing?.instructorId ?? null);
@@ -76,11 +78,19 @@ export function StudentForm({ existing }: { existing?: Student }) {
       status,
       notes: notes.trim() || null,
     };
-    if (existing) {
-      await updateStudent(db, existing.id, input);
-    } else {
-      await createStudent(db, input);
+    if (original && !(await updateStudent(db, original, input))) {
+      confirmDestructive(
+        'This student was deleted',
+        'They were deleted on another device while you had them open. Add them again with these details? Their lessons won’t come back.',
+        'Add again',
+        async () => {
+          await createStudent(db, input);
+          router.dismissTo('/students');
+        }
+      );
+      return;
     }
+    if (!original) await createStudent(db, input);
     router.back();
   };
 

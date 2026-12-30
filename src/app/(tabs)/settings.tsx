@@ -13,15 +13,17 @@ import { Chip } from '@/components/ui/chip';
 import { FormInput } from '@/components/ui/form';
 import { Stepper } from '@/components/ui/stepper';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { createBackup, getSchemaVersion, restoreBackup, validateBackup } from '@/db/backup';
+import { createBackup, getSchemaVersion, validateBackup } from '@/db/backup';
 import { type CloudBackupInfo, fetchBackup, listBackups } from '@/db/cloud-backup';
 import { createInstructor, listInstructors, setInstructorArchived, updateInstructor } from '@/db/queries';
 import { seedSampleStudents } from '@/db/sample-data';
-import { eraseAllData } from '@/db/schema';
+import { exclusive } from '@/db/exclusive';
+import { IS_LIVE } from '@/db/sync/cloud';
 import {
   CURRENCY_OPTIONS,
   DURATION_CANDIDATES,
   HOURLY_RATE_OPTIONS,
+  sameSetting,
   SLOT_INTERVAL_OPTIONS,
   type AppSettings,
   type StudentSort,
@@ -153,31 +155,44 @@ interface SettingsDraft {
   onDiscard: () => void;
 }
 
+const NO_EDITS = { values: {}, opened: {} };
+
 /** Draft edits staged on top of the stored settings; nothing applies until saved. */
 function useSettingsDraft(): SettingsDraft {
   const { settings, save } = useAppSettings();
-  // Only edited fields live here; everything else follows the stored settings.
-  const [overrides, setOverrides] = useState<Partial<AppSettings>>({});
+  // Only edited fields live here; everything else follows the stored settings. `opened` is what each
+  // was before it was edited: another device may change it meanwhile.
+  const [edits, setEdits] = useState<{ values: Partial<AppSettings>; opened: Partial<AppSettings> }>(NO_EDITS);
   const [justSaved, setJustSaved] = useState(false);
 
-  const draft: AppSettings = { ...settings, ...overrides };
-  const dirty = (Object.keys(overrides) as (keyof AppSettings)[]).some(
-    (key) => overrides[key] !== settings[key]
+  const draft: AppSettings = { ...settings, ...edits.values };
+  const dirty = (Object.keys(edits.values) as (keyof AppSettings)[]).some(
+    (key) => !sameSetting(edits.values[key], settings[key])
   );
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setJustSaved(false);
-    setOverrides((current) => ({ ...current, [key]: value }));
+    setEdits((current) => {
+      const before = key in current.opened ? current.opened[key] : settings[key];
+      const values = { ...current.values, [key]: value };
+      const opened = { ...current.opened, [key]: before };
+      if (sameSetting(value, before)) {
+        // Set back to what it was: not an edit any more, so it follows the stored setting again.
+        delete values[key];
+        delete opened[key];
+      }
+      return { values, opened };
+    });
   };
 
   const onSave = async () => {
-    await save(draft);
-    setOverrides({});
+    await save(edits.values, edits.opened);
+    setEdits(NO_EDITS);
     setJustSaved(true);
   };
 
   const onDiscard = () => {
-    setOverrides({});
+    setEdits(NO_EDITS);
     setJustSaved(false);
   };
 
@@ -438,7 +453,9 @@ function ColorPicker({ value, onChange }: { value: string; onChange: (color: str
   );
 }
 
-function InstructorEditor({ instructor, onDone }: { instructor: Instructor | null; onDone: () => void }) {
+function InstructorEditor({ instructor: opened, onDone }: { instructor: Instructor | null; onDone: () => void }) {
+  // As it was when opened, so saving writes only what was changed here.
+  const [instructor] = useState(opened);
   const db = useSQLiteContext();
   const theme = useTheme();
   const [name, setName] = useState(instructor?.name ?? '');
@@ -449,7 +466,7 @@ function InstructorEditor({ instructor, onDone }: { instructor: Instructor | nul
     const trimmed = name.trim();
     if (!trimmed) return;
     if (instructor) {
-      await updateInstructor(db, instructor.id, { name: trimmed, color, phone: phone.trim() || null });
+      await updateInstructor(db, instructor, { name: trimmed, color, phone: phone.trim() || null });
     } else {
       await createInstructor(db, { name: trimmed, color, phone: phone.trim() || null });
     }
@@ -543,10 +560,11 @@ function InstructorsSection() {
 function DataSection({ onErased }: { onErased: () => void }) {
   const db = useSQLiteContext();
   const theme = useTheme();
+  const { restore, erase } = useCloudSync();
 
   const exportBackup = async () => {
     try {
-      const backup = await createBackup(db);
+      const backup = await exclusive(db, (tx) => createBackup(tx));
       await saveBackupFile(JSON.stringify(backup), `instructor-backup-${todayKey()}.json`);
     } catch (error) {
       showAlert('Export failed', error instanceof Error ? error.message : String(error));
@@ -561,12 +579,12 @@ function DataSection({ onErased }: { onErased: () => void }) {
       const counts = `${backup.tables.students?.length ?? 0} students, ${backup.tables.lessons?.length ?? 0} lessons`;
       confirmDestructive(
         'Restore this backup?',
-        `Everything currently on this device will be replaced with the backup from ${backup.exportedAt.slice(0, 10)} (${counts}).`,
+        `Your diary will be replaced with the backup from ${backup.exportedAt.slice(0, 10)} (${counts}), on every device that shares it.`,
         'Replace everything',
         async () => {
           // The callback outlives the try/catch below, so handle errors here.
           try {
-            await restoreBackup(db, backup);
+            await restore(backup);
             onErased();
             showAlert('Backup restored', counts);
           } catch (error) {
@@ -596,12 +614,16 @@ function DataSection({ onErased }: { onErased: () => void }) {
 
   const confirmErase = () => {
     confirmDestructive(
-      'Erase all data?',
-      'This permanently deletes every student, lesson, instructor, and setting on this device.',
-      'Erase everything',
+      'Erase this device?',
+      'This clears every student, lesson and setting from this device and signs you out. Changes that haven’t synced yet are lost. The copy in the cloud and on your other devices stays, and comes back here if you sign in again.',
+      'Erase this device',
       async () => {
-        await eraseAllData(db);
-        onErased();
+        try {
+          await erase();
+          onErased();
+        } catch (error) {
+          showAlert('Erase failed', error instanceof Error ? error.message : String(error));
+        }
       }
     );
   };
@@ -623,7 +645,7 @@ function DataSection({ onErased }: { onErased: () => void }) {
           <View style={styles.rowBody}>
             <ThemedText type="small">Import backup…</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Replaces the data on this device with a backup file.
+              Replaces your diary, on every device, with a backup file.
             </ThemedText>
           </View>
         </ThemedView>
@@ -636,7 +658,7 @@ function DataSection({ onErased }: { onErased: () => void }) {
       <Pressable onPress={confirmErase} style={({ pressed }) => pressed && styles.pressed}>
         <ThemedView type="backgroundElement" style={styles.row}>
           <ThemedText type="small" style={{ color: theme.danger }}>
-            Erase all data
+            Erase this device
           </ThemedText>
         </ThemedView>
       </Pressable>
@@ -663,20 +685,19 @@ const describeBackup = (b: CloudBackupInfo) =>
 /** Restores a cloud backup after confirming; shared by the offer card and the backup list. */
 function useCloudRestore(onRestored: () => void) {
   const db = useSQLiteContext();
-  const { session, syncNow } = useCloudSync();
+  const { session, restore } = useCloudSync();
   return (info: CloudBackupInfo) => {
     const ownerId = session?.user.id;
     if (!ownerId) return;
     confirmDestructive(
       'Restore this backup?',
-      `Everything on this device will be replaced with the backup from ${formatSaved(info.savedAt)} (${info.studentCount} pupils, ${info.lessonCount} lessons).`,
+      `Your diary will be replaced, on every device, with the backup from ${formatSaved(info.savedAt)} (${info.studentCount} pupils, ${info.lessonCount} lessons). It is saved first, so you can go back.`,
       'Restore',
       async () => {
         try {
           const backup = validateBackup(await fetchBackup(ownerId, info.slot), await getSchemaVersion(db));
-          await restoreBackup(db, backup);
+          await restore(backup);
           onRestored();
-          await syncNow();
           showAlert('Backup restored', `${info.studentCount} pupils, ${info.lessonCount} lessons`);
         } catch (error) {
           showAlert('Restore failed', error instanceof Error ? error.message : String(error));
@@ -695,8 +716,7 @@ function RestoreOfferCard({ onRestored }: { onRestored: () => void }) {
     <ThemedView type="backgroundElement" style={styles.editor}>
       <ThemedText type="smallBold">Your diary is backed up in the cloud</ThemedText>
       <ThemedText type="small" themeColor="textSecondary">
-        This device is empty. The latest backup is from {describeBackup(restoreOffer)}. Nothing is
-        uploaded from this device until it has a diary again.
+        This device is empty. The latest backup is from {describeBackup(restoreOffer)}.
       </ThemedText>
       <View style={styles.editorButtons}>
         <Chip label="Restore it" selected onPress={() => restore(restoreOffer)} />
@@ -762,7 +782,17 @@ function BackupList({ onRestored }: { onRestored: () => void }) {
 }
 
 function CloudSection({ onRestored }: { onRestored: () => void }) {
-  const { session, syncing, lastSyncedAt, lastBackedUpAt, deviceEmpty, error, syncNow } = useCloudSync();
+  const {
+    session, syncing, lastSyncedAt, deviceEmpty, error, offline, problem, syncNow, confirmAccount,
+    joinThisAccount,
+  } = useCloudSync();
+  const confirmJoin = () =>
+    confirmDestructive(
+      'Move this diary?',
+      `The diary on this device joins the one in ${session?.user.email ?? 'this account'}, if it has one. The other account keeps its copy. If you invited pupils from it, remove their pupil app access there first.`,
+      'Move it',
+      joinThisAccount
+    );
   const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
   return (
@@ -771,25 +801,51 @@ function CloudSection({ onRestored }: { onRestored: () => void }) {
         {session ? (
           <>
             <ThemedText type="small">Signed in as {session.user.email}</ThemedText>
-            <ThemedText type="small" themeColor={error ? 'danger' : 'textSecondary'}>
-              {error
-                ? `Last backup failed: ${error}`
-                : deviceEmpty
-                  ? 'This device is empty, so nothing is uploaded from it.'
-                  : syncing
-                    ? 'Backing up…'
-                    : lastBackedUpAt || lastSyncedAt
-                      ? `Backed up at ${time((lastBackedUpAt ?? lastSyncedAt) as Date)}`
-                      : 'Waiting to back up…'}
-            </ThemedText>
+            {!IS_LIVE && (
+              <ThemedText type="small" themeColor="textSecondary">
+                This is a test copy. Its diary is separate from your real one, and pupils and your
+                assistant never see it.
+              </ThemedText>
+            )}
+            {problem ? (
+              <>
+                <ThemedText type="small" themeColor="danger">
+                  {problem === 'confirm-account'
+                    ? 'This account has no diary yet. Is it the right one for the diary on this device? If not, sign out and use the other account.'
+                    : 'The diary on this device belongs to another account, so it isn’t syncing. Sign out and use that account, or move the diary to this one.'}
+                </ThemedText>
+                <View style={styles.editorButtons}>
+                  {problem === 'confirm-account' ? (
+                    <Chip label="Yes, use this account" selected onPress={confirmAccount} />
+                  ) : (
+                    <Chip label="Move it to this account" onPress={confirmJoin} />
+                  )}
+                </View>
+              </>
+            ) : (
+              <ThemedText type="small" themeColor={error ? 'danger' : 'textSecondary'}>
+                {error
+                  ? `Last sync failed: ${error}`
+                  : offline
+                    ? 'No connection. Changes are kept here and sent when it’s back.'
+                    : deviceEmpty
+                      ? 'No diary yet. It syncs once you add a student.'
+                      : syncing
+                        ? 'Syncing…'
+                        : lastSyncedAt
+                          ? `Up to date at ${time(lastSyncedAt)}`
+                          : 'Waiting to sync…'}
+              </ThemedText>
+            )}
             <ThemedText type="small" themeColor="textSecondary">
-              Your whole diary, private notes included, is backed up privately within a minute of
-              each change. Hourly copies are kept for two days and daily copies for 90 days. Pupils
-              you invite (from their page) can also see their own lessons and progress at{' '}
+              Sign in on each of your devices and they share one diary, private notes included.
+              Changes reach the others within a minute, or once they’re next online. It is also
+              backed up: hourly copies are kept for two days and daily copies for 90 days. Pupils
+              you invite (from their page) can see their own lessons and progress at{' '}
               {PUPIL_SITE_URL.replace('https://', '')}, but never your notes or other pupils.
             </ThemedText>
             <View style={styles.editorButtons}>
-              <Chip label="Back up now" selected onPress={syncNow} />
+              <Chip label="Sync now" selected onPress={syncNow} />
               <Chip label="Sign out" onPress={() => supabase.auth.signOut({ scope: 'local' })} />
             </View>
             <BackupList onRestored={onRestored} />
@@ -871,8 +927,8 @@ export default function SettingsScreen() {
           </AccordionContext.Provider>
 
           <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-            Your diary is stored on this device. Sign in under Cloud backup to keep a private copy in
-            the cloud.
+            Your diary is stored on this device and shared, through the cloud, with the others you
+            sign in on.
           </ThemedText>
         </ScrollView>
         <SaveBar form={form} />

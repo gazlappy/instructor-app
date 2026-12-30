@@ -121,6 +121,9 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
   const levelBySkill = new Map(
     (check(progress) as { skill_uid: string; level: number }[]).map((p) => [p.skill_uid, p.level])
   );
+  // In the instructor's order, with each category in one piece.
+  const skillRows = check(skills) as Omit<PupilSkill, 'level'>[];
+  const categories = [...new Set(skillRows.map((s) => s.category))];
   const lessonDate = new Map(lessonRows.map((l) => [l.uid, l.date]));
   const instructorRows = check(instructors) as { uid: string; name: string }[];
 
@@ -129,10 +132,9 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
     schoolName: (check(school) as { name: string } | null)?.name ?? '',
     instructorName: instructorRows.find((i) => i.uid === student.instructor_uid)?.name ?? null,
     lessons: lessonRows,
-    skills: (check(skills) as Omit<PupilSkill, 'level'>[]).map((s) => ({
-      ...s,
-      level: levelBySkill.get(s.uid) ?? 0,
-    })),
+    skills: categories
+      .flatMap((category) => skillRows.filter((s) => s.category === category))
+      .map((s) => ({ ...s, level: levelBySkill.get(s.uid) ?? 0 })),
     recaps: (check(recaps) as Omit<PupilRecap, 'lessonDate'>[]).map((r) => ({
       ...r,
       lessonDate: lessonDate.get(r.lesson_uid) ?? null,

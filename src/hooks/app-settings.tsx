@@ -6,8 +6,8 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 
 interface AppSettingsValue {
   settings: AppSettings;
-  /** Persist a full settings object and apply it app-wide. */
-  save: (next: AppSettings) => Promise<void>;
+  /** Persists changed settings and applies them app-wide. `opened`: see saveSettings. */
+  save: (changes: Partial<AppSettings>, opened: Partial<AppSettings>) => Promise<void>;
   /** Re-read settings from the database (e.g. after erase-all-data). */
   reload: () => Promise<void>;
 }
@@ -34,9 +34,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   }, [db]);
 
   const save = useCallback(
-    async (next: AppSettings) => {
-      setSettings(next);
-      await saveSettings(db, next);
+    async (changes: Partial<AppSettings>, opened: Partial<AppSettings>) => {
+      setSettings((current) => ({ ...current, ...changes }));
+      await saveSettings(db, changes, opened);
     },
     [db]
   );

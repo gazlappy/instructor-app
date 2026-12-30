@@ -1,7 +1,8 @@
 -- Instructor Pro cloud schema (Supabase / Postgres).
 --
--- The instructor app is the master copy and pushes its records here; the pupil
--- web app reads them. Row-level security enforces who sees what:
+-- The whole diary lives in diary_records, shared by the instructor's devices (docs/two-way-sync.md).
+-- publish_diary() copies the part pupils may see into the tables below, which the pupil web app
+-- reads. Row-level security enforces who sees what:
 --   * an instructor (owner) reads and writes only rows they own;
 --   * a pupil reads only rows linked to the student whose `pupil_email` matches
 --     their signed-in email, and may add their own theory-practice attempts;
@@ -10,7 +11,8 @@
 --     which the instructor app then checks and carries out.
 --
 -- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
--- tables; they exist in the cloud only inside instructor_backups, which pupils cannot read.
+-- tables; they exist in the cloud only in diary_records and instructor_backups, which pupils
+-- and data readers cannot read.
 -- Idempotent: safe to run again after edits.
 
 create table if not exists public.schools (
@@ -255,9 +257,6 @@ create table if not exists public.lesson_requests (
 );
 create index if not exists lesson_requests_owner_idx on public.lesson_requests (owner_id, status);
 alter table public.lesson_requests enable row level security;
-drop policy if exists owner_all on public.lesson_requests;
-create policy owner_all on public.lesson_requests for all to authenticated
-  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
 -- Security definer: the only way a reader can add a request, so every check lives here.
 create or replace function public.request_lesson(
@@ -447,3 +446,432 @@ revoke all on
   public.skill_progress, public.lesson_recaps, public.mock_test_results, public.pupil_theory_attempts,
   public.instructor_backups
   from anon;
+
+-- ---------------------------------------------------------------------------
+-- The diary, shared by the instructor's devices. See docs/two-way-sync.md.
+-- ---------------------------------------------------------------------------
+
+-- One row per diary. `seq` is its version: every push adds one.
+create table if not exists public.diary_heads (
+  owner_id uuid not null references auth.users on delete cascade,
+  space text not null check (space in ('live', 'test')),
+  epoch uuid not null default gen_random_uuid(),
+  seq bigint not null default 0,
+  published_seq bigint,
+  -- Pupils left out of the last publish, because another account has published them.
+  held_back integer not null default 0,
+  primary key (owner_id, space)
+);
+
+create table if not exists public.diary_records (
+  owner_id uuid not null,
+  space text not null,
+  kind text not null,
+  uid text not null,
+  data jsonb,
+  deleted boolean not null default false,
+  -- 'student:<uid>' and so on, when the record went because that one was deleted.
+  cause text,
+  device text not null,
+  changed_at bigint not null,
+  seq bigint not null,
+  saved_at timestamptz not null default now(),
+  primary key (owner_id, space, kind, uid),
+  foreign key (owner_id, space) references public.diary_heads on delete cascade
+);
+create index if not exists diary_records_seq_idx on public.diary_records (owner_id, space, seq);
+
+-- Every push that arrived, so that a device whose reply was lost learns that its push did.
+create table if not exists public.diary_pushes (
+  owner_id uuid not null,
+  space text not null,
+  seq bigint not null,
+  push text not null,
+  saved_at timestamptz not null default now(),
+  primary key (owner_id, space, seq),
+  foreign key (owner_id, space) references public.diary_heads on delete cascade
+);
+
+-- No policies and no grants: reachable only through the functions below.
+alter table public.diary_heads enable row level security;
+alter table public.diary_records enable row level security;
+alter table public.diary_pushes enable row level security;
+revoke all on public.diary_heads, public.diary_records, public.diary_pushes from anon, authenticated;
+
+alter table public.lesson_requests add column if not exists claimed_by text;
+alter table public.lesson_requests add column if not exists claimed_at timestamptz;
+
+-- The caller, who must be the account the device thinks it is syncing (it may have changed
+-- mid-sync) and not a helper.
+create or replace function public.diary_owner(p_owner uuid)
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null or auth.uid() is distinct from p_owner or public.is_data_reader() then
+    raise exception 'This account can''t open that diary.' using errcode = '42501';
+  end if;
+  return auth.uid();
+end $$;
+
+create or replace function public.pull_diary(p_owner uuid, p_space text, p_epoch uuid, p_cursor bigint)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := diary_owner(p_owner);
+  v_head diary_heads;
+begin
+  -- The lock keeps a push from landing between reading the version and reading the records.
+  select * into v_head from diary_heads where owner_id = v_owner and space = p_space for share;
+  if v_head.owner_id is null then
+    if p_epoch is not null then return jsonb_build_object('status', 'reset'); end if;
+    return jsonb_build_object('status', 'ok', 'epoch', null, 'seq', 0, 'records', '[]'::jsonb);
+  end if;
+  if (p_epoch is not null and p_epoch <> v_head.epoch) or p_cursor > v_head.seq then
+    if p_epoch = v_head.epoch then
+      -- The database was put back to an earlier copy. Every device must compare afresh, even one
+      -- whose cursor the diary has passed again by the time it next asks.
+      update diary_heads set epoch = gen_random_uuid() where owner_id = v_owner and space = p_space;
+    end if;
+    return jsonb_build_object('status', 'reset');
+  end if;
+  return jsonb_build_object(
+    'status', 'ok', 'epoch', v_head.epoch, 'seq', v_head.seq, 'publishedSeq', v_head.published_seq,
+    'heldBack', v_head.held_back,
+    'pushes', coalesce((
+      select jsonb_agg(p.push) from diary_pushes p
+      where p.owner_id = v_owner and p.space = p_space and p.seq > p_cursor
+    ), '[]'::jsonb),
+    'records', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'kind', r.kind, 'uid', r.uid, 'data', r.data, 'deleted', r.deleted, 'cause', r.cause,
+        'changedAt', r.changed_at) order by r.seq, r.kind, r.uid)
+      from diary_records r
+      where r.owner_id = v_owner and r.space = p_space and r.seq > p_cursor
+    ), '[]'::jsonb));
+end $$;
+
+-- p_outcomes: what became of helpers' requests this push carries out: [{id, status, message}].
+create or replace function public.push_diary(
+  p_owner uuid, p_space text, p_epoch uuid, p_cursor bigint, p_device text, p_changes jsonb,
+  p_outcomes jsonb default '[]'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := diary_owner(p_owner);
+  v_head diary_heads;
+  v_now bigint := floor(extract(epoch from clock_timestamp()) * 1000);
+  v_lost jsonb;
+  v_count integer;
+begin
+  if p_epoch is null then
+    -- Starting the diary: only one device can.
+    insert into diary_heads (owner_id, space) values (v_owner, p_space) on conflict do nothing;
+    get diagnostics v_count = row_count;
+    if v_count = 0 then return jsonb_build_object('status', 'stale'); end if;
+  end if;
+  select * into v_head from diary_heads where owner_id = v_owner and space = p_space for update;
+  if v_head.owner_id is null or (p_epoch is not null and p_epoch <> v_head.epoch) then
+    return jsonb_build_object('status', 'reset');
+  end if;
+  if v_head.seq <> p_cursor then
+    return jsonb_build_object('status', 'stale');
+  end if;
+
+  if jsonb_array_length(p_outcomes) > 0 then
+    -- Another device dealt with a request after this one's claim ran out.
+    select jsonb_agg(jsonb_build_object('id', o.id, 'status', r.status)) into v_lost
+    from jsonb_to_recordset(p_outcomes) as o(id uuid)
+    left join lesson_requests r on r.id = o.id and r.owner_id = v_owner
+    where r.id is null or r.status <> 'pending' or r.claimed_by is distinct from p_device;
+    if v_lost is not null then
+      return jsonb_build_object('status', 'requests', 'lost', v_lost);
+    end if;
+    update lesson_requests r
+    set status = o.status, message = o.message, resolved_at = now()
+    from jsonb_to_recordset(p_outcomes) as o(id uuid, status text, message text)
+    where r.id = o.id and r.owner_id = v_owner;
+  end if;
+
+  insert into diary_records as d
+    (owner_id, space, kind, uid, data, deleted, cause, device, changed_at, seq, saved_at)
+  select v_owner, p_space, c.kind, c.uid, c.data, coalesce(c.deleted, false), c.cause, p_device,
+    least(c."changedAt", v_now), v_head.seq + 1, now()
+  from jsonb_to_recordset(p_changes)
+    as c(kind text, uid text, data jsonb, deleted boolean, cause text, "changedAt" bigint)
+  on conflict (owner_id, space, kind, uid) do update set
+    data = excluded.data, deleted = excluded.deleted, cause = excluded.cause, device = excluded.device,
+    changed_at = excluded.changed_at, seq = excluded.seq, saved_at = excluded.saved_at;
+
+  insert into diary_pushes (owner_id, space, seq, push) values (v_owner, p_space, v_head.seq + 1, p_device);
+  delete from diary_pushes
+  where owner_id = v_owner and space = p_space and saved_at < now() - interval '1 year';
+  update diary_heads set seq = v_head.seq + 1 where owner_id = v_owner and space = p_space;
+  return jsonb_build_object('status', 'ok', 'epoch', v_head.epoch, 'seq', v_head.seq + 1);
+end $$;
+
+create or replace function public.jsonb_or(p_text text, p_default jsonb)
+returns jsonb
+language plpgsql
+immutable
+as $$
+begin
+  return coalesce(p_text::jsonb, p_default);
+exception when others then
+  return p_default;
+end $$;
+
+-- Rebuilds what pupils and data readers see from the live diary: invited pupils and their
+-- records only, without private notes.
+create or replace function public.publish_diary(p_owner uuid)
+returns bigint
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := diary_owner(p_owner);
+  v_head diary_heads;
+  v_held_back integer;
+begin
+  select * into v_head from diary_heads where owner_id = v_owner and space = 'live' for update;
+  if v_head.owner_id is null then return null; end if;
+
+  -- A diary moved to another account keeps its ids, so two accounts may publish the same skill. Done
+  -- here, not above, because the app from before two-way sync needs the old key while it is in use.
+  if exists (select 1 from pg_constraint
+    where conrelid = 'public.skills'::regclass and contype = 'p' and cardinality(conkey) = 1) then
+    alter table public.skills drop constraint skills_pkey, add primary key (owner_id, uid);
+  end if;
+  if exists (select 1 from pg_constraint
+    where conrelid = 'public.instructors'::regclass and contype = 'p' and cardinality(conkey) = 1) then
+    alter table public.instructors drop constraint instructors_pkey, add primary key (owner_id, uid);
+  end if;
+
+  -- The diary may have been started by a device whose copy is from before a pupil was invited. That
+  -- isn't taking their access away, which would also delete their theory practice.
+  if v_head.published_seq is null then
+    update diary_records r
+    set data = r.data || jsonb_build_object('pupil_email', t.pupil_email), device = 'cloud',
+      seq = v_head.seq + 1
+    from students t
+    where r.owner_id = v_owner and r.space = 'live' and r.kind = 'student' and not r.deleted
+      and coalesce(r.data ->> 'pupil_email', '') = ''
+      and t.uid = r.uid and t.owner_id = v_owner and coalesce(t.pupil_email, '') <> '';
+    if found then
+      update diary_heads set seq = seq + 1 where owner_id = v_owner and space = 'live' returning * into v_head;
+    end if;
+  end if;
+
+  drop table if exists pg_temp.live;
+  create temp table live on commit drop as
+    select kind, uid, data from public.diary_records
+    where owner_id = v_owner and space = 'live' and not deleted;
+  drop table if exists pg_temp.invited;
+  create temp table invited on commit drop as
+    select uid, data from pg_temp.live where kind = 'student' and coalesce(data ->> 'pupil_email', '') <> '';
+  -- Sharing their lessons without their record would show them to whoever that account lets in.
+  delete from pg_temp.invited i using public.students t where t.uid = i.uid and t.owner_id <> v_owner;
+  get diagnostics v_held_back = row_count;
+
+  insert into public.schools as t (owner_id, name)
+  values (v_owner, coalesce((
+    select data ->> 'value' from pg_temp.live where kind = 'setting' and uid = 'schoolName'), ''))
+  on conflict (owner_id) do update set name = excluded.name;
+
+  delete from public.instructors t where owner_id = v_owner
+    and not exists (select 1 from pg_temp.live l where l.kind = 'instructor' and l.uid = t.uid);
+  insert into public.instructors as t (uid, owner_id, name, color)
+  select uid, v_owner, data ->> 'name', data ->> 'color' from pg_temp.live where kind = 'instructor'
+  on conflict (owner_id, uid) do update set name = excluded.name, color = excluded.color;
+
+  delete from public.skills t where owner_id = v_owner
+    and not exists (select 1 from pg_temp.live l where l.kind = 'skill' and l.uid = t.uid);
+  insert into public.skills as t (uid, owner_id, category, name, sort)
+  select uid, v_owner, data ->> 'category', data ->> 'name', (data ->> 'sort')::integer
+  from pg_temp.live where kind = 'skill'
+  on conflict (owner_id, uid) do update set
+    category = excluded.category, name = excluded.name, sort = excluded.sort;
+
+  delete from public.students t where owner_id = v_owner
+    and not exists (select 1 from pg_temp.invited i where i.uid = t.uid);
+  insert into public.students as t (
+    uid, owner_id, instructor_uid, first_name, last_name, phone, email, pickup_address, date_of_birth,
+    licence_number, transmission, theory_passed, theory_test_date, test_date, test_centre, status,
+    pupil_email)
+  select uid, v_owner, data ->> 'instructor', data ->> 'first_name', coalesce(data ->> 'last_name', ''),
+    data ->> 'phone', data ->> 'email', data ->> 'pickup_address', data ->> 'date_of_birth',
+    data ->> 'licence_number', coalesce(data ->> 'transmission', 'manual'),
+    coalesce(data ->> 'theory_passed', '0') not in ('0', 'false'), data ->> 'theory_test_date',
+    data ->> 'test_date', data ->> 'test_centre', coalesce(data ->> 'status', 'active'),
+    data ->> 'pupil_email'
+  from pg_temp.invited
+  on conflict (uid) do update set
+    instructor_uid = excluded.instructor_uid, first_name = excluded.first_name,
+    last_name = excluded.last_name, phone = excluded.phone, email = excluded.email,
+    pickup_address = excluded.pickup_address, date_of_birth = excluded.date_of_birth,
+    licence_number = excluded.licence_number, transmission = excluded.transmission,
+    theory_passed = excluded.theory_passed, theory_test_date = excluded.theory_test_date,
+    test_date = excluded.test_date, test_centre = excluded.test_centre, status = excluded.status,
+    pupil_email = excluded.pupil_email
+  where t.owner_id = excluded.owner_id;
+
+  drop table if exists pg_temp.shown_lessons;
+  create temp table shown_lessons on commit drop as
+    select l.uid, l.data from pg_temp.live l
+    join pg_temp.invited i on i.uid = l.data ->> 'student' where l.kind = 'lesson';
+  delete from public.lessons t where owner_id = v_owner
+    and not exists (select 1 from pg_temp.shown_lessons l where l.uid = t.uid);
+  insert into public.lessons as t (
+    uid, owner_id, student_uid, instructor_uid, date, start_minutes, duration_minutes, type,
+    pickup_location, status, cancellation_reason)
+  select uid, v_owner, data ->> 'student', data ->> 'instructor', data ->> 'date',
+    (data ->> 'start_minutes')::integer, (data ->> 'duration_minutes')::integer, data ->> 'type',
+    data ->> 'pickup_location', data ->> 'status', data ->> 'cancellation_reason'
+  from pg_temp.shown_lessons
+  on conflict (uid) do update set
+    student_uid = excluded.student_uid, instructor_uid = excluded.instructor_uid, date = excluded.date,
+    start_minutes = excluded.start_minutes, duration_minutes = excluded.duration_minutes,
+    type = excluded.type, pickup_location = excluded.pickup_location, status = excluded.status,
+    cancellation_reason = excluded.cancellation_reason
+  where t.owner_id = excluded.owner_id;
+
+  delete from public.lesson_recaps where owner_id = v_owner;
+  insert into public.lesson_recaps (lesson_uid, owner_id, student_uid, note, skill_uids, created_at)
+  select r.uid, v_owner, l.data ->> 'student', r.data ->> 'note', coalesce(r.data -> 'skills', '[]'),
+    r.data ->> 'created_at'
+  from pg_temp.live r join pg_temp.shown_lessons l on l.uid = r.uid where r.kind = 'recap'
+  on conflict do nothing;
+
+  delete from public.skill_progress where owner_id = v_owner;
+  insert into public.skill_progress (owner_id, student_uid, skill_uid, level, updated_at)
+  select v_owner, p.data ->> 'student', p.data ->> 'skill', (p.data ->> 'level')::integer,
+    p.data ->> 'updated_at'
+  from pg_temp.live p join pg_temp.invited i on i.uid = p.data ->> 'student' where p.kind = 'progress'
+  on conflict do nothing;
+
+  delete from public.mock_test_results where owner_id = v_owner;
+  insert into public.mock_test_results (
+    uid, owner_id, student_uid, taken_at, result, driving_faults, serious_faults, dangerous_faults,
+    faults_json, notes)
+  select m.uid, v_owner, m.data ->> 'student', m.data ->> 'taken_at', m.data ->> 'result',
+    (m.data ->> 'driving_faults')::integer, (m.data ->> 'serious_faults')::integer,
+    (m.data ->> 'dangerous_faults')::integer, jsonb_or(m.data ->> 'faults_json', '[]'), m.data ->> 'notes'
+  from pg_temp.live m join pg_temp.invited i on i.uid = m.data ->> 'student' where m.kind = 'mock'
+  on conflict do nothing;
+
+  -- A pupil's own theory practice, and requests about them, go when their access does. Only for
+  -- pupils the diary says are gone or not invited, never because one is merely missing from it.
+  -- A deleted pupil can still be brought back, so their practice is kept as long as their details.
+  delete from public.pupil_theory_attempts a using public.diary_records r
+  where a.owner_id = v_owner and r.owner_id = v_owner and r.space = 'live' and r.kind = 'student'
+    and r.uid = a.student_uid
+    and case when r.deleted then r.saved_at < now() - interval '90 days'
+      else coalesce(r.data ->> 'pupil_email', '') = '' end;
+  delete from public.lesson_requests q using public.diary_records r
+  where q.owner_id = v_owner and r.owner_id = v_owner and r.space = 'live' and r.kind = 'student'
+    and r.uid = q.student_uid and (r.deleted or coalesce(r.data ->> 'pupil_email', '') = '');
+  delete from public.lesson_requests
+  where owner_id = v_owner and resolved_at < now() - interval '30 days';
+
+  -- Deleted records keep their details only as long as the backups do.
+  update public.diary_records set data = null
+  where owner_id = v_owner and deleted and data is not null and saved_at < now() - interval '90 days';
+
+  update public.diary_heads set published_seq = v_head.seq, held_back = v_held_back
+  where owner_id = v_owner and space = 'live';
+  return v_head.seq;
+end $$;
+
+create or replace function public.claim_lesson_requests(p_owner uuid, p_device text, p_cursor bigint)
+returns setof public.lesson_requests
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := diary_owner(p_owner);
+begin
+  -- A device that is behind could refuse or double-book, so it gets nothing yet.
+  perform 1 from diary_heads where owner_id = v_owner and space = 'live' and seq = p_cursor for share;
+  if not found then return; end if;
+  return query
+    update lesson_requests set claimed_by = p_device, claimed_at = now()
+    where owner_id = v_owner and status = 'pending'
+      and (claimed_by is null or claimed_by = p_device or claimed_at < now() - interval '10 minutes')
+    returning *;
+end $$;
+
+-- Once a diary is published, the tables above are written only by publish_diary(). An old version
+-- of the app left open in a tab still tries to: quietly ignore it.
+create or replace function public.diary_is_published(p_owner uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from diary_heads where owner_id = p_owner and space = 'live' and published_seq is not null);
+$$;
+
+-- Requests go through claim_lesson_requests() once a diary is published. An old version of the app
+-- would otherwise still find them here, and book them on its own device only.
+drop policy if exists owner_all on public.lesson_requests;
+create policy owner_all on public.lesson_requests for all to authenticated
+  using (owner_id = auth.uid() and not public.diary_is_published(owner_id))
+  with check (owner_id = auth.uid());
+
+create or replace function public.ignore_direct_write()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_owner uuid := case when tg_op = 'DELETE' then old.owner_id else new.owner_id end;
+begin
+  if current_user = 'authenticated' and diary_is_published(v_owner) then return null; end if;
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end $$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'schools', 'instructors', 'students', 'lessons', 'skills', 'skill_progress', 'lesson_recaps',
+    'mock_test_results'
+  ] loop
+    execute format('drop trigger if exists ignore_direct_write on public.%I', t);
+    execute format(
+      'create trigger ignore_direct_write before insert or update or delete on public.%I
+         for each row execute function public.ignore_direct_write()', t);
+  end loop;
+end $$;
+drop trigger if exists ignore_direct_write on public.pupil_theory_attempts;
+create trigger ignore_direct_write before delete on public.pupil_theory_attempts
+  for each row execute function public.ignore_direct_write();
+drop trigger if exists ignore_direct_write on public.lesson_requests;
+create trigger ignore_direct_write before update or delete on public.lesson_requests
+  for each row execute function public.ignore_direct_write();
+
+revoke execute on function public.diary_owner(uuid), public.pull_diary(uuid, text, uuid, bigint),
+  public.push_diary(uuid, text, uuid, bigint, text, jsonb, jsonb), public.publish_diary(uuid),
+  public.claim_lesson_requests(uuid, text, bigint), public.jsonb_or(text, jsonb),
+  public.diary_is_published(uuid), public.ignore_direct_write()
+  from public, anon, authenticated;
+grant execute on function public.pull_diary(uuid, text, uuid, bigint),
+  public.push_diary(uuid, text, uuid, bigint, text, jsonb, jsonb), public.publish_diary(uuid),
+  public.claim_lesson_requests(uuid, text, bigint), public.diary_is_published(uuid)
+  to authenticated;

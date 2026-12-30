@@ -1,10 +1,14 @@
 import { type Backup } from './backup';
+import { IS_LIVE } from './sync/cloud';
 
 import { supabase } from '@/lib/supabase';
 
 /** How long each kind of slot is kept before the app prunes it. */
 const KEEP_HOURLY_MS = 48 * 60 * 60 * 1000;
 const KEEP_DAILY_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** Test copies share the account, so their backups are kept apart from the real ones. */
+const SPACE = IS_LIVE ? '' : 'test-';
 
 export interface CloudBackupInfo {
   slot: string;
@@ -41,10 +45,16 @@ export function backupFingerprint(backup: Backup): string {
 }
 
 /**
- * Saves the backup into this hour's and today's slot, then prunes old slots.
- * Earlier hours and days are never touched, so a mistake can be undone from them.
+ * Saves the backup into this hour's and today's slot for this device, then prunes old slots.
+ * Earlier hours and days are never touched, so a mistake can be undone from them. A backup made
+ * before a restore, or before a device first joins the cloud's diary, gets a slot of its own.
  */
-export async function uploadBackup(backup: Backup, ownerId: string): Promise<void> {
+export async function uploadBackup(
+  backup: Backup,
+  ownerId: string,
+  device: string,
+  occasion?: 'before-restore' | 'first-sync'
+): Promise<void> {
   const now = new Date();
   const iso = now.toISOString();
   const base = {
@@ -55,11 +65,11 @@ export async function uploadBackup(backup: Backup, ownerId: string): Promise<voi
     lesson_count: backup.tables.lessons?.length ?? 0,
     data: backup,
   };
+  const slots = occasion
+    ? [`${occasion}:${iso.slice(0, 19)}`]
+    : [`hour:${iso.slice(0, 13)}`, `day:${iso.slice(0, 10)}`];
   const { error } = await supabase.from('instructor_backups').upsert(
-    [
-      { ...base, slot: `hour:${iso.slice(0, 13)}` },
-      { ...base, slot: `day:${iso.slice(0, 10)}` },
-    ],
+    slots.map((slot) => ({ ...base, slot: `${SPACE}${slot}:${device}` })),
     { onConflict: 'owner_id,slot' }
   );
   if (error) throw new Error(`backup: ${error.message}`);
@@ -67,12 +77,14 @@ export async function uploadBackup(backup: Backup, ownerId: string): Promise<voi
   for (const [prefix, keepMs] of [
     ['hour:', KEEP_HOURLY_MS],
     ['day:', KEEP_DAILY_MS],
+    ['before-restore:', KEEP_DAILY_MS],
+    ['first-sync:', KEEP_DAILY_MS],
   ] as const) {
     const { error: pruneError } = await supabase
       .from('instructor_backups')
       .delete()
       .eq('owner_id', ownerId)
-      .like('slot', `${prefix}%`)
+      .like('slot', `${SPACE}${prefix}%`)
       .lt('saved_at', new Date(now.getTime() - keepMs).toISOString());
     if (pruneError) throw new Error(`backup: ${pruneError.message}`);
   }
@@ -89,7 +101,7 @@ export async function listBackups(ownerId: string): Promise<CloudBackupInfo[]> {
   const seen = new Set<string>();
   const result: CloudBackupInfo[] = [];
   for (const row of (data ?? []) as InfoRow[]) {
-    if (seen.has(row.saved_at)) continue;
+    if (row.slot.startsWith('test-') === IS_LIVE || seen.has(row.saved_at)) continue;
     seen.add(row.saved_at);
     result.push(toInfo(row));
   }
