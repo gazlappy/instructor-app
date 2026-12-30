@@ -60,7 +60,7 @@ async function openDatabase(db: SQLiteDatabase) {
 /** Shown when the on-device database can't be opened, most often because another tab has it. */
 function DatabaseUnavailable({ error }: { error: Error }) {
   // Chrome's wording, then Safari's.
-  const otherTab = /access handle|NoModificationAllowed|locked|invalid ?state/i.test(error.message);
+  const otherTab = /access handle|NoModificationAllowed|locked|invalid (vfs )?state|invalidstate/i.test(error.message);
   const [retrying] = useState(() => otherTab && canRetryDatabase());
 
   useEffect(() => (retrying ? retryDatabase() : undefined), [retrying]);

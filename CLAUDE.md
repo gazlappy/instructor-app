@@ -142,6 +142,9 @@ Real data moves between devices through Settings → Data → backup export/impo
 - **React Compiler lint** rejects two common patterns: `useRef(new Animated.Value()).current`
   (use `useState(() => new Animated.Value(...))`) and writing to a ref during render.
   It also flags `setState` inside effects — adjust during render instead.
+- **expo-sqlite on web** loads SQLite twice if a second message reaches its worker during startup, which opens a
+  blank, nameless diary and fills its six file slots, after which every save fails ("Error finalizing statement").
+  `lib/database-release.ts` prevents that and clears the leftovers; keep it when upgrading unless Expo has fixed it.
 - **Native vs web** split matters for backup IO (`lib/backup-io.ts` vs `.web.ts`) and
   the tab bar (`app-tabs.tsx` vs `.web.tsx`). Check both when touching either.
 
