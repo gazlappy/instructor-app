@@ -1,7 +1,7 @@
 # Helper access to Instructor Pro data
 
 How a helper (Bob's assistant Dev, for example) reads the school's cloud data and, if allowed,
-books and moves lessons. It can change nothing else. The URLs and publishable key here are public by design. The API key
+books, moves, cancels, marks and edits lessons. It can change nothing else. The URLs and publishable key here are public by design. The API key
 and the reader's password are secrets: they never go in this repo, in chat or in a note.
 
 ## How it works
@@ -18,12 +18,15 @@ helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--
 - **`data_readers`** (`supabase/schema.sql`) links that user to the instructor's account.
   Row-level security then lets it read the rows that instructor owns, blocks every direct write,
   and hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
-- **Booking and moving** (only if the grant sets `can_book`): the `POST` calls the database
+- **Changing lessons** (booking and moving only if the grant sets `can_book`; cancelling, marking
+  completed or no-show, and changing length or type only if it sets `can_edit`): the `POST` calls the database
   function `request_lesson`, which checks the request and queues it in `lesson_requests`. The
   instructor app does the work: whichever of Bob's devices syncs next checks for
-  clashes (uninvited pupils' lessons included), working hours and stale moves, changes the diary
+  clashes, working hours and stale moves, changes the diary
   or refuses, records the outcome, and tells Bob in a banner on the Schedule. The helper can't
-  cancel, delete or edit lessons, or touch pupils' records.
+  delete lessons, change one that is no longer scheduled, or touch pupils' records.
+  A device is only given kinds of request its version of the app knows, so after an update they
+  wait until an updated device syncs.
 
 The database decides which **rows** can be read and blocks writes, whatever the function does.
 The function decides which **columns**: the reader user itself could read them all, so its
@@ -82,18 +85,18 @@ header or JWT means verification is still on; one about function secrets means s
 - **Remove it entirely:** delete the reader user (which deletes its grant), the `reader-api`
   function and its three secrets.
 
-## Booking and moving: on and off
+## Changing lessons: on and off
 
-In the SQL editor. On:
+In the SQL editor. `can_book` is booking and moving; `can_edit` is cancelling, marking and editing. On:
 
 ```sql
-update public.data_readers set can_book = true where note = 'Read-only assistant';
+update public.data_readers set can_book = true, can_edit = true where note = 'Read-only assistant';
 ```
 
 Off, dropping anything still waiting:
 
 ```sql
-update public.data_readers set can_book = false where note = 'Read-only assistant';
+update public.data_readers set can_book = false, can_edit = false where note = 'Read-only assistant';
 delete from public.lesson_requests where status = 'pending';
 ```
 
@@ -140,7 +143,7 @@ GET /lesson_recaps?student_uid=eq.<uid>&order=created_at.desc
 GET /pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
 ```
 
-### Booking and moving lessons
+### Booking and changing lessons
 
 `POST /lesson_requests` with a JSON body. Dates are `YYYY-MM-DD`; `start_time` is 24-hour UK time.
 
@@ -154,14 +157,31 @@ POST /lesson_requests
 POST /lesson_requests
 {"action": "move", "lesson_uid": "<uid>", "date": "2027-01-13", "start_time": "10:00"}
 
+# Cancel a scheduled lesson. reason is optional, up to 200 characters. THE PUPIL SEES IT in the pupil app.
+POST /lesson_requests
+{"action": "cancel", "lesson_uid": "<uid>", "reason": "Car in for repair"}
+
+# Mark a scheduled lesson completed, or a no-show (reason optional), once it has started
+POST /lesson_requests
+{"action": "complete", "lesson_uid": "<uid>"}
+{"action": "no_show", "lesson_uid": "<uid>", "reason": "Not at the pickup point"}
+
+# Change a scheduled lesson's length, type or both. Use move for its date or time.
+POST /lesson_requests
+{"action": "edit", "lesson_uid": "<uid>", "duration_minutes": 90, "type": "mock_test"}
+
 # What became of it
 GET /lesson_requests?id=eq.<id>&select=status,message
 ```
 
-**202 means queued, not booked.** The answer holds the request's `id` and `status: "pending"`.
+Cancelling, completing and no-show can't be undone through the API; Bob can put them right in the app. If a
+lesson was moved or changed in the meantime, the request is rejected: read the lesson again first.
+Wait for one request about a lesson to be `applied` before sending another about it.
+
+**202 means queued, not done.** The answer holds the request's `id` and `status: "pending"`.
 Check it again after about 30 seconds: `applied` means it is in the diary, `rejected` means it
 isn't and `message` says why. It stays `pending` while Bob's app is closed, so say "waiting for
-your app", never "booked", until it is `applied`. Sending an identical request while one is
+your app", never "booked" or "cancelled", until it is `applied`. Sending an identical request while one is
 pending returns the same one. Outcomes are kept for 30 days.
 
 There are no foreign keys between the cloud tables, so join in your own code by `uid`
@@ -174,10 +194,10 @@ Readable tables: `schools`, `instructors`, `students`, `lessons`, `skills`,
 | Status | Meaning |
 | --- | --- |
 | 200 with `[]` | No matching rows, or the grant has been revoked |
-| 202 | Booking or move queued; not in the diary yet |
+| 202 | Request queued; not in the diary yet |
 | 400 | A column or option that isn't allowed, or a bad value; the body says which |
 | 401 | Missing or wrong `x-api-key` |
-| 403 | Booking isn't switched on for this helper |
+| 403 | Booking, or changing lessons, isn't switched on for this helper |
 | 404 | Not one of the readable tables |
 | 405 | Anything but `GET`, or `POST` to `lesson_requests` |
 | 429 | Over the rate limit; wait a minute |
@@ -197,7 +217,7 @@ GET /instructor_backups?slot=eq.<slot>&select=data
 `instructors`, `skills`, `students`, `lessons`, `lesson_recaps`, `skill_progress`,
 `theory_attempts`, `mock_test_results` and `settings` (key/value) — keyed by local integer `id`s
 (`lessons.student_id` → `students.id`), **including** the instructor's private
-`notes` and every pupil, invited or not. Slots are `hour:YYYY-MM-DDTHH:<device>` and
+`notes` and every pupil's blocked details. Slots are `hour:YYYY-MM-DDTHH:<device>` and
 `day:YYYY-MM-DD:<device>`; ones starting `test-` come from test copies of the app and are not the real diary.
 
 ### Rate limits
@@ -214,11 +234,11 @@ The tables below are a published copy, which changes only while one of Bob's dev
 
 - **Synced tables** are refreshed within about 20 seconds of a change on that device, and rows
   deleted from the diary are deleted here too.
-- They hold only **invited pupils** — students given a pupil-app email on their page —
-  plus those pupils' lessons, progress, recaps and mock tests. `instructors`, `skills` and
-  `schools` are always there. Pupils who aren't invited, and the instructor's private notes
-  (`students.notes`, `lessons.notes`), are **never** in these tables.
-- **Backups** hold the whole diary, notes and uninvited pupils included, and are written
+- They hold **every pupil** in the diary, invited to the pupil app or not, plus their lessons,
+  progress, recaps and mock tests. `instructors`, `skills` and
+  `schools` are always there. The instructor's private notes (`students.notes`,
+  `lessons.notes`) are **never** in these tables.
+- **Backups** hold the whole diary, notes included, and are written
   within a minute of a change: for each device, one row for the current hour (kept 48 hours) and one for
   the day (kept 90 days).
 - While the app is closed, signed out or offline, nothing updates; changes made then

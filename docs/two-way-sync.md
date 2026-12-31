@@ -22,7 +22,7 @@ refuses a push from a device that isn't up to date.** The cloud never merges.
 | --- | --- |
 | `pull_diary` | everything newer than the device's cursor, in one JSON value |
 | `push_diary` | writes a batch, only if the device's cursor equals `seq`; otherwise `stale` |
-| `publish_diary` | (first time: keeps invitations the diary's first device didn't know of) rebuilds the tables pupils and readers see; live only, its own transaction. Leaves out, and counts in `held_back`, pupils another account has published |
+| `publish_diary` | (first time: keeps invitations the diary's first device didn't know of) rebuilds the tables pupils and readers see, with every pupil in them but no private details of those not invited; live only, its own transaction. Leaves out, and counts in `held_back`, pupils another account has invited; takes over ones it has published but not invited |
 | `claim_lesson_requests` | hands an up-to-date device the helper's waiting requests for ten minutes |
 
 Once a diary is published, direct writes to the published tables by an old version of the app are ignored,

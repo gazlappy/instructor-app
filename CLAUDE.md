@@ -166,9 +166,10 @@ rows; a pupil reads only rows linked to the student whose `pupil_email` matches 
 The instructor's devices share one diary by two-way sync: read `docs/two-way-sync.md` before touching it.
 `CloudSyncProvider` (`hooks/cloud-sync.tsx`) syncs every 20s, on opening or leaving the app and on getting a
 signal; the merge is in `db/sync/`. The whole diary, private notes included, is in `diary_records`, reachable
-only by its owner through functions. `publish_diary()` copies out what pupils and helpers may see: students
-with a `pupil_email` (set by "Invite to pupil app" on their page) and their records, without the private notes
-(`students.notes`, `lessons.notes`) — pupils see everything about themselves, but never the diary or other pupils.
+only by its owner through functions. `publish_diary()` copies out what pupils and helpers may see: every
+student and their records, without the private notes (`students.notes`, `lessons.notes`), and without contact
+details, date of birth, licence number or pickup points until they have a `pupil_email` (set by "Invite to pupil
+app" on their page), which is also what lets a pupil sign in — pupils see everything about themselves, but never the diary or other pupils.
 Localhost and preview sites use a separate `test` diary and `test-` backups, and never publish (`IS_LIVE`).
 The provider also backs up the **whole** device database to the owner-only `instructor_backups` table
 (`db/cloud-backup.ts`) within a minute of a change, in slots per device: hourly ones are pruned after 48 hours,
@@ -177,7 +178,7 @@ offers the newest backup if the cloud has no diary. Web data is browser storage,
 requests `navigator.storage.persist()`.
 The pupil site has My lessons, Theory (the shared `components/theory-practice.tsx`, saving to
 `pupil_theory_attempts`) and Help (the instructor app's screen, reused). Removing a pupil's access
-deletes their published rows, theory attempts included, on the next sync. The privacy notice
+deletes their theory attempts and hides the rest from them on the next sync; helpers still see their lessons. The privacy notice
 (`src/pupil-app/privacy.tsx`) describes exactly this — update it whenever what is synced changes. Sign-in is email
 and password (`components/auth/auth-form.tsx`, shared by both apps): pupils can create an account,
 the instructor app cannot; "Forgot password?" emails a reset link (implicit flow, so it works across
@@ -202,7 +203,7 @@ A helper can be given limited access: the `reader-api` Edge Function
 (`supabase/functions/`, Deno, deployed by hand, excluded from tsc and lint) checks an `x-api-key`,
 signs in as a dedicated Supabase user and forwards GETs; that user's row in `data_readers` allows
 SELECT on one owner's rows, restrictive policies block every write, and backups need
-`include_backups`. With `can_book` it may also POST bookings and moves, which queue in `lesson_requests`
+`include_backups`. With `can_book` it may also POST bookings and moves, and with `can_edit` cancel, mark or edit lessons; these queue in `lesson_requests`
 until one of the instructor's devices carries them out on its next sync (`db/lesson-requests.ts`). Setup, API calls and revocation are in `docs/read-only-access.md`.
 
 ## Roadmap

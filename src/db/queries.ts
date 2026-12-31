@@ -406,6 +406,15 @@ export async function moveLesson(
   await db.runAsync('UPDATE lessons SET date = ?, start_minutes = ? WHERE id = ?', date, startMinutes, id);
 }
 
+export async function setLessonDetails(
+  db: SQLiteDatabase,
+  id: number,
+  durationMinutes: number,
+  type: LessonType
+): Promise<void> {
+  await db.runAsync('UPDATE lessons SET duration_minutes = ?, type = ? WHERE id = ?', durationMinutes, type, id);
+}
+
 export async function setLessonStatus(
   db: SQLiteDatabase,
   id: number,
@@ -734,21 +743,20 @@ export async function setPupilEmail(db: SQLiteDatabase, studentId: number, email
   await db.runAsync('UPDATE students SET pupil_email = ? WHERE id = ?', email, studentId);
 }
 
-// --- bookings and moves asked for by the assistant ---
+// --- changes to lessons asked for by the assistant ---
 
 export function getLessonByUid(db: SQLiteDatabase, uid: string): Promise<LessonListItem | null> {
   return db.getFirstAsync<LessonListItem>(`${LESSON_SELECT} WHERE l.uid = ?`, uid);
 }
 
-/** A pupil by cloud id, only while they are invited to the pupil app. */
-export function getInvitedStudentByUid(
+export function getStudentByUid(
   db: SQLiteDatabase,
   uid: string
 ): Promise<Pick<Student, 'id' | 'instructorId' | 'firstName' | 'lastName' | 'pickupAddress' | 'status'> | null> {
   return db.getFirstAsync(
     `SELECT id, instructor_id AS instructorId, first_name AS firstName, last_name AS lastName,
             pickup_address AS pickupAddress, status
-     FROM students WHERE uid = ? AND pupil_email IS NOT NULL AND pupil_email != ''`,
+     FROM students WHERE uid = ?`,
     uid
   );
 }

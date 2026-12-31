@@ -843,6 +843,8 @@ function CloudSection({ onRestored }: { onRestored: () => void }) {
               backed up: hourly copies are kept for two days and daily copies for 90 days. Pupils
               you invite (from their page) can see their own lessons and progress at{' '}
               {PUPIL_SITE_URL.replace('https://', '')}, but never your notes or other pupils.
+              Your assistant can see every pupil’s lessons and progress, invited or not, but not your
+              notes or their contact details.
             </ThemedText>
             <View style={styles.editorButtons}>
               <Chip label="Sync now" selected onPress={syncNow} />

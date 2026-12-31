@@ -7,8 +7,9 @@
 --   * a pupil reads only rows linked to the student whose `pupil_email` matches
 --     their signed-in email, and may add their own theory-practice attempts;
 --   * a data reader (see data_readers below) reads one owner's rows and can change none of
---     them; with `can_book` it may ask for a lesson to be booked or moved (lesson_requests),
---     which the instructor app then checks and carries out.
+--     them; with `can_book` it may ask for a lesson to be booked or moved, and with `can_edit`
+--     cancelled, marked or edited (lesson_requests), which the instructor app then checks and
+--     carries out.
 --
 -- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
 -- tables; they exist in the cloud only in diary_records and instructor_backups, which pupils
@@ -221,7 +222,8 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
   );
 
 -- Helpers (e.g. an assistant). Each row lets one Supabase user read one owner's data and,
--- with can_book, ask for lessons to be booked or moved. Managed only from the SQL editor: signed-in users cannot see or change this table.
+-- with can_book, ask for lessons to be booked or moved; with can_edit, for them to be cancelled,
+-- marked completed or no-show, or given another length or type. Managed only from the SQL editor: signed-in users cannot see or change this table.
 -- Granting and revoking are described in docs/read-only-access.md.
 create table if not exists public.data_readers (
   reader_id uuid primary key references auth.users on delete cascade,
@@ -231,23 +233,25 @@ create table if not exists public.data_readers (
   created_at timestamptz not null default now()
 );
 alter table public.data_readers add column if not exists can_book boolean not null default false;
+alter table public.data_readers add column if not exists can_edit boolean not null default false;
 alter table public.data_readers enable row level security;
 
--- Bookings and moves asked for by a helper. Rows are only ever added by request_lesson();
+-- Changes to lessons asked for by a helper. Rows are only ever added by request_lesson();
 -- the instructor app applies them to the diary and records the outcome here.
 create table if not exists public.lesson_requests (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users on delete cascade,
   reader_id uuid not null references public.data_readers on delete cascade,
-  action text not null check (action in ('book', 'move')),
+  action text not null,
   student_uid text not null,
-  -- The lesson to move, or the uid the booked lesson will have.
+  -- The lesson to change, or the uid the booked lesson will have.
   lesson_uid text not null,
+  -- When it is to be; for a request that doesn't move the lesson, when it was.
   date text not null,
   start_minutes integer not null check (start_minutes between 0 and 1439),
   duration_minutes integer check (duration_minutes between 15 and 240),
   type text check (type in ('lesson', 'mock_test', 'driving_test')),
-  -- Where a moved lesson was when the move was asked for, so a stale request is refused.
+  -- When an existing lesson was as the change was asked for, so a stale request is refused.
   from_date text,
   from_start_minutes integer,
   status text not null default 'pending' check (status in ('pending', 'applied', 'rejected')),
@@ -256,17 +260,25 @@ create table if not exists public.lesson_requests (
   resolved_at timestamptz
 );
 create index if not exists lesson_requests_owner_idx on public.lesson_requests (owner_id, status);
+alter table public.lesson_requests add column if not exists reason text;
+alter table public.lesson_requests drop constraint if exists lesson_requests_action_check;
+alter table public.lesson_requests add constraint lesson_requests_action_check
+  check (action in ('book', 'move', 'cancel', 'complete', 'no_show', 'edit'));
 alter table public.lesson_requests enable row level security;
+
+-- Before p_reason was added.
+drop function if exists public.request_lesson(text, text, integer, text, text, integer, text);
 
 -- Security definer: the only way a reader can add a request, so every check lives here.
 create or replace function public.request_lesson(
   p_action text,
-  p_date text,
-  p_start_minutes integer,
+  p_date text default null,
+  p_start_minutes integer default null,
   p_student_uid text default null,
   p_lesson_uid text default null,
   p_duration_minutes integer default null,
-  p_type text default null
+  p_type text default null,
+  p_reason text default null
 )
 returns public.lesson_requests
 language plpgsql
@@ -274,41 +286,62 @@ security definer
 set search_path = public
 as $$
 declare
+  v_reader data_readers;
   v_owner uuid;
   v_lesson public.lessons;
   v_now timestamp := now() at time zone 'Europe/London';
   v_id uuid := gen_random_uuid();
+  v_reason text := nullif(btrim(p_reason), '');
   v_row public.lesson_requests;
 begin
-  select owner_id into v_owner from data_readers where reader_id = auth.uid() and can_book;
-  if v_owner is null then
-    raise exception 'Booking is not switched on for this helper.' using errcode = '42501';
+  select * into v_reader from data_readers where reader_id = auth.uid();
+  v_owner := v_reader.owner_id;
+  if p_action is null or p_action not in ('book', 'move', 'cancel', 'complete', 'no_show', 'edit') then
+    raise exception 'action must be book, move, cancel, complete, no_show or edit.';
   end if;
-  if p_action is null or p_action not in ('book', 'move') then
-    raise exception 'action must be book or move.';
+  if p_action in ('book', 'move') then
+    if v_reader.can_book is not true then
+      raise exception 'Booking is not switched on for this helper.' using errcode = '42501';
+    end if;
+  elsif v_reader.can_edit is not true then
+    raise exception 'Changing lessons is not switched on for this helper.' using errcode = '42501';
   end if;
-  if p_date is null or p_date !~ '^\d{4}-\d{2}-\d{2}$' then
-    raise exception 'date must be YYYY-MM-DD.';
+
+  if p_action in ('book', 'move') then
+    if p_date is null or p_date !~ '^\d{4}-\d{2}-\d{2}$' then
+      raise exception 'date must be YYYY-MM-DD.';
+    end if;
+    if p_start_minutes is null or p_start_minutes not between 0 and 1439 then
+      raise exception 'The start time is not valid.';
+    end if;
+    if p_date::date + make_interval(mins => p_start_minutes) <= v_now then
+      raise exception 'That time has already passed.';
+    end if;
+    if p_date::date > v_now::date + 366 then
+      raise exception 'That date is more than a year away.';
+    end if;
+  elsif p_date is not null or p_start_minutes is not null then
+    raise exception 'Use move to change the date or start time.';
   end if;
-  if p_start_minutes is null or p_start_minutes not between 0 and 1439 then
-    raise exception 'The start time is not valid.';
+  if p_action not in ('book', 'edit') and (p_duration_minutes is not null or p_type is not null) then
+    raise exception 'Use edit to change the length or type.';
   end if;
-  if p_date::date + make_interval(mins => p_start_minutes) <= v_now then
-    raise exception 'That time has already passed.';
+  if p_duration_minutes is not null and p_duration_minutes not between 15 and 240 then
+    raise exception 'duration_minutes must be 15 to 240.';
   end if;
-  if p_date::date > v_now::date + 366 then
-    raise exception 'That date is more than a year away.';
+  if p_type is not null and p_type not in ('lesson', 'mock_test', 'driving_test') then
+    raise exception 'type must be lesson, mock_test or driving_test.';
+  end if;
+  if v_reason is not null and p_action not in ('cancel', 'no_show') then
+    raise exception 'reason is only for cancel and no_show.';
+  end if;
+  if length(v_reason) > 200 then
+    raise exception 'reason must be 200 characters or fewer.';
   end if;
 
   if p_action = 'book' then
     if p_lesson_uid is not null then
-      raise exception 'lesson_uid is only for moving a lesson.';
-    end if;
-    if p_duration_minutes is not null and p_duration_minutes not between 15 and 240 then
-      raise exception 'duration_minutes must be 15 to 240.';
-    end if;
-    if p_type is not null and p_type not in ('lesson', 'mock_test', 'driving_test') then
-      raise exception 'type must be lesson, mock_test or driving_test.';
+      raise exception 'lesson_uid is only for changing a lesson.';
     end if;
     if not exists (
       select 1 from students where uid = p_student_uid and owner_id = v_owner and status <> 'passed'
@@ -316,16 +349,26 @@ begin
       raise exception 'No current pupil has that student_uid.';
     end if;
   else
-    if p_student_uid is not null or p_duration_minutes is not null or p_type is not null then
-      raise exception 'A move changes only the date and start time.';
+    if p_student_uid is not null then
+      raise exception 'student_uid is only for booking a lesson.';
     end if;
     select * into v_lesson from lessons where uid = p_lesson_uid and owner_id = v_owner;
     if v_lesson.uid is null then
       raise exception 'No lesson has that lesson_uid.';
     end if;
-    if v_lesson.status <> 'scheduled'
-      or v_lesson.date::date + make_interval(mins => v_lesson.start_minutes) <= v_now then
+    if v_lesson.status <> 'scheduled' then
+      raise exception 'Only a scheduled lesson can be changed.';
+    end if;
+    if p_action = 'move'
+      and v_lesson.date::date + make_interval(mins => v_lesson.start_minutes) <= v_now then
       raise exception 'Only an upcoming scheduled lesson can be moved.';
+    end if;
+    if p_action in ('complete', 'no_show')
+      and v_lesson.date::date + make_interval(mins => v_lesson.start_minutes) > v_now then
+      raise exception 'That lesson has not started yet.';
+    end if;
+    if p_action = 'edit' and p_duration_minutes is null and p_type is null then
+      raise exception 'Give a new duration_minutes, type or both.';
     end if;
   end if;
 
@@ -333,11 +376,13 @@ begin
   perform pg_advisory_xact_lock(hashtext(auth.uid()::text));
   select * into v_row from lesson_requests r
   where r.reader_id = auth.uid() and r.status = 'pending' and r.action = p_action
-    and r.date = p_date and r.start_minutes = p_start_minutes
+    and r.date = coalesce(p_date, v_lesson.date)
+    and r.start_minutes = coalesce(p_start_minutes, v_lesson.start_minutes)
+    and r.duration_minutes is not distinct from p_duration_minutes
+    and r.type is not distinct from p_type
+    and r.reason is not distinct from v_reason
     and (case when p_action = 'book'
       then r.student_uid = p_student_uid
-        and r.duration_minutes is not distinct from p_duration_minutes
-        and r.type is not distinct from p_type
       else r.lesson_uid = p_lesson_uid end)
   limit 1;
   if v_row.id is not null then
@@ -349,12 +394,13 @@ begin
 
   insert into lesson_requests (
     id, owner_id, reader_id, action, student_uid, lesson_uid, date, start_minutes,
-    duration_minutes, type, from_date, from_start_minutes
+    duration_minutes, type, reason, from_date, from_start_minutes
   ) values (
     v_id, v_owner, auth.uid(), p_action,
     coalesce(v_lesson.student_uid, p_student_uid),
     coalesce(v_lesson.uid, replace(v_id::text, '-', '')),
-    p_date, p_start_minutes, p_duration_minutes, p_type, v_lesson.date, v_lesson.start_minutes
+    coalesce(p_date, v_lesson.date), coalesce(p_start_minutes, v_lesson.start_minutes),
+    p_duration_minutes, p_type, v_reason, v_lesson.date, v_lesson.start_minutes
   )
   returning * into v_row;
   return v_row;
@@ -437,9 +483,9 @@ grant execute on function public.my_student_uids(), public.my_school_owner_ids()
 revoke all on public.data_readers from anon, authenticated;
 revoke all on public.lesson_requests from anon, authenticated;
 grant select, update, delete on public.lesson_requests to authenticated;
-revoke execute on function public.request_lesson(text, text, integer, text, text, integer, text)
+revoke execute on function public.request_lesson(text, text, integer, text, text, integer, text, text)
   from public, anon;
-grant execute on function public.request_lesson(text, text, integer, text, text, integer, text)
+grant execute on function public.request_lesson(text, text, integer, text, text, integer, text, text)
   to authenticated;
 revoke all on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
@@ -631,8 +677,9 @@ exception when others then
   return p_default;
 end $$;
 
--- Rebuilds what pupils and data readers see from the live diary: invited pupils and their
--- records only, without private notes.
+-- Rebuilds what pupils and data readers see from the live diary: every pupil and their records,
+-- without private notes. A pupil can sign in to see theirs only once invited (pupil_email); until
+-- then their contact details, date of birth, licence number and pickup points are left out too.
 create or replace function public.publish_diary(p_owner uuid)
 returns bigint
 language plpgsql
@@ -677,11 +724,25 @@ begin
   create temp table live on commit drop as
     select kind, uid, data from public.diary_records
     where owner_id = v_owner and space = 'live' and not deleted;
-  drop table if exists pg_temp.invited;
-  create temp table invited on commit drop as
-    select uid, data from pg_temp.live where kind = 'student' and coalesce(data ->> 'pupil_email', '') <> '';
+  drop table if exists pg_temp.shown_students;
+  create temp table shown_students on commit drop as
+    select uid, coalesce(data ->> 'pupil_email', '') <> '' as invited,
+      case when coalesce(data ->> 'pupil_email', '') <> '' then data
+        else data - array['pupil_email', 'phone', 'email', 'pickup_address', 'date_of_birth', 'licence_number']
+      end as data
+    from pg_temp.live where kind = 'student';
+  -- A diary moved to another account: the old one's copy of a pupil nobody can sign in as gives way.
+  drop table if exists pg_temp.taken_over;
+  create temp table taken_over on commit drop as
+    select t.uid, t.owner_id from public.students t join pg_temp.shown_students i on i.uid = t.uid
+    where t.owner_id <> v_owner and coalesce(t.pupil_email, '') = '';
+  delete from public.lesson_recaps t using pg_temp.taken_over o where t.student_uid = o.uid and t.owner_id = o.owner_id;
+  delete from public.skill_progress t using pg_temp.taken_over o where t.student_uid = o.uid and t.owner_id = o.owner_id;
+  delete from public.mock_test_results t using pg_temp.taken_over o where t.student_uid = o.uid and t.owner_id = o.owner_id;
+  delete from public.lessons t using pg_temp.taken_over o where t.student_uid = o.uid and t.owner_id = o.owner_id;
+  delete from public.students t using pg_temp.taken_over o where t.uid = o.uid and t.owner_id = o.owner_id;
   -- Sharing their lessons without their record would show them to whoever that account lets in.
-  delete from pg_temp.invited i using public.students t where t.uid = i.uid and t.owner_id <> v_owner;
+  delete from pg_temp.shown_students i using public.students t where t.uid = i.uid and t.owner_id <> v_owner;
   get diagnostics v_held_back = row_count;
 
   insert into public.schools as t (owner_id, name)
@@ -704,7 +765,7 @@ begin
     category = excluded.category, name = excluded.name, sort = excluded.sort;
 
   delete from public.students t where owner_id = v_owner
-    and not exists (select 1 from pg_temp.invited i where i.uid = t.uid);
+    and not exists (select 1 from pg_temp.shown_students i where i.uid = t.uid);
   insert into public.students as t (
     uid, owner_id, instructor_uid, first_name, last_name, phone, email, pickup_address, date_of_birth,
     licence_number, transmission, theory_passed, theory_test_date, test_date, test_centre, status,
@@ -715,7 +776,7 @@ begin
     coalesce(data ->> 'theory_passed', '0') not in ('0', 'false'), data ->> 'theory_test_date',
     data ->> 'test_date', data ->> 'test_centre', coalesce(data ->> 'status', 'active'),
     data ->> 'pupil_email'
-  from pg_temp.invited
+  from pg_temp.shown_students
   on conflict (uid) do update set
     instructor_uid = excluded.instructor_uid, first_name = excluded.first_name,
     last_name = excluded.last_name, phone = excluded.phone, email = excluded.email,
@@ -728,8 +789,8 @@ begin
 
   drop table if exists pg_temp.shown_lessons;
   create temp table shown_lessons on commit drop as
-    select l.uid, l.data from pg_temp.live l
-    join pg_temp.invited i on i.uid = l.data ->> 'student' where l.kind = 'lesson';
+    select l.uid, case when i.invited then l.data else l.data - 'pickup_location' end as data
+    from pg_temp.live l join pg_temp.shown_students i on i.uid = l.data ->> 'student' where l.kind = 'lesson';
   delete from public.lessons t where owner_id = v_owner
     and not exists (select 1 from pg_temp.shown_lessons l where l.uid = t.uid);
   insert into public.lessons as t (
@@ -757,7 +818,7 @@ begin
   insert into public.skill_progress (owner_id, student_uid, skill_uid, level, updated_at)
   select v_owner, p.data ->> 'student', p.data ->> 'skill', (p.data ->> 'level')::integer,
     p.data ->> 'updated_at'
-  from pg_temp.live p join pg_temp.invited i on i.uid = p.data ->> 'student' where p.kind = 'progress'
+  from pg_temp.live p join pg_temp.shown_students i on i.uid = p.data ->> 'student' where p.kind = 'progress'
   on conflict do nothing;
 
   delete from public.mock_test_results where owner_id = v_owner;
@@ -767,11 +828,11 @@ begin
   select m.uid, v_owner, m.data ->> 'student', m.data ->> 'taken_at', m.data ->> 'result',
     (m.data ->> 'driving_faults')::integer, (m.data ->> 'serious_faults')::integer,
     (m.data ->> 'dangerous_faults')::integer, jsonb_or(m.data ->> 'faults_json', '[]'), m.data ->> 'notes'
-  from pg_temp.live m join pg_temp.invited i on i.uid = m.data ->> 'student' where m.kind = 'mock'
+  from pg_temp.live m join pg_temp.shown_students i on i.uid = m.data ->> 'student' where m.kind = 'mock'
   on conflict do nothing;
 
-  -- A pupil's own theory practice, and requests about them, go when their access does. Only for
-  -- pupils the diary says are gone or not invited, never because one is merely missing from it.
+  -- A pupil's own theory practice goes when their access does, and requests about them when they do.
+  -- Only when the diary says so, never because a pupil is merely missing from it.
   -- A deleted pupil can still be brought back, so their practice is kept as long as their details.
   delete from public.pupil_theory_attempts a using public.diary_records r
   where a.owner_id = v_owner and r.owner_id = v_owner and r.space = 'live' and r.kind = 'student'
@@ -780,7 +841,7 @@ begin
       else coalesce(r.data ->> 'pupil_email', '') = '' end;
   delete from public.lesson_requests q using public.diary_records r
   where q.owner_id = v_owner and r.owner_id = v_owner and r.space = 'live' and r.kind = 'student'
-    and r.uid = q.student_uid and (r.deleted or coalesce(r.data ->> 'pupil_email', '') = '');
+    and r.uid = q.student_uid and r.deleted;
   delete from public.lesson_requests
   where owner_id = v_owner and resolved_at < now() - interval '30 days';
 
@@ -793,7 +854,17 @@ begin
   return v_head.seq;
 end $$;
 
-create or replace function public.claim_lesson_requests(p_owner uuid, p_device text, p_cursor bigint)
+-- Makes the next sync publish again, so a change to publish_diary() above takes effect.
+update public.diary_heads set published_seq = 0 where space = 'live' and published_seq is not null;
+
+-- Before p_actions was added.
+drop function if exists public.claim_lesson_requests(uuid, text, bigint);
+
+-- p_actions: what the device knows how to do. Versions of the app from before it was added don't send
+-- it, and would take anything that isn't a booking for a move.
+create or replace function public.claim_lesson_requests(
+  p_owner uuid, p_device text, p_cursor bigint, p_actions text[] default array['book', 'move']
+)
 returns setof public.lesson_requests
 language plpgsql
 security definer
@@ -807,7 +878,7 @@ begin
   if not found then return; end if;
   return query
     update lesson_requests set claimed_by = p_device, claimed_at = now()
-    where owner_id = v_owner and status = 'pending'
+    where owner_id = v_owner and status = 'pending' and action = any(p_actions)
       and (claimed_by is null or claimed_by = p_device or claimed_at < now() - interval '10 minutes')
     returning *;
 end $$;
@@ -868,10 +939,10 @@ create trigger ignore_direct_write before update or delete on public.lesson_requ
 
 revoke execute on function public.diary_owner(uuid), public.pull_diary(uuid, text, uuid, bigint),
   public.push_diary(uuid, text, uuid, bigint, text, jsonb, jsonb), public.publish_diary(uuid),
-  public.claim_lesson_requests(uuid, text, bigint), public.jsonb_or(text, jsonb),
+  public.claim_lesson_requests(uuid, text, bigint, text[]), public.jsonb_or(text, jsonb),
   public.diary_is_published(uuid), public.ignore_direct_write()
   from public, anon, authenticated;
 grant execute on function public.pull_diary(uuid, text, uuid, bigint),
   public.push_diary(uuid, text, uuid, bigint, text, jsonb, jsonb), public.publish_diary(uuid),
-  public.claim_lesson_requests(uuid, text, bigint), public.diary_is_published(uuid)
+  public.claim_lesson_requests(uuid, text, bigint, text[]), public.diary_is_published(uuid)
   to authenticated;

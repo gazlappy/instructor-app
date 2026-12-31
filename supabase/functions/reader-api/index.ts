@@ -3,7 +3,7 @@
 //   GET  /functions/v1/reader-api/<table>?<PostgREST query>     x-api-key: <key>
 //   POST /functions/v1/reader-api/lesson_requests               x-api-key: <key>
 //
-// The POST asks for a lesson to be booked or moved. It changes nothing by itself: the database
+// The POST asks for a lesson to be booked, moved, cancelled, marked or edited. It changes nothing by itself: the database
 // checks and queues it (request_lesson), and the instructor app applies it to the diary.
 //
 // It allows only the columns listed below, then signs in as the dedicated reader user, so
@@ -43,7 +43,7 @@ const COLUMNS: Record<string, string[]> = {
   ],
   lesson_requests: [
     'id', 'action', 'student_uid', 'lesson_uid', 'date', 'start_minutes', 'duration_minutes',
-    'type', 'from_date', 'from_start_minutes', 'status', 'message', 'created_at', 'resolved_at',
+    'type', 'reason', 'from_date', 'from_start_minutes', 'status', 'message', 'created_at', 'resolved_at',
   ],
   // `data` is the whole diary, blocked details included; rows appear only with include_backups.
   instructor_backups: ['slot', 'saved_at', 'schema_version', 'student_count', 'lesson_count', 'data'],
@@ -180,39 +180,51 @@ async function callDatabase(path: string, body?: unknown): Promise<Response> {
 const REQUEST_FIELDS: Record<string, string[]> = {
   book: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
   move: ['action', 'lesson_uid', 'date', 'start_time'],
+  cancel: ['action', 'lesson_uid', 'reason'],
+  complete: ['action', 'lesson_uid'],
+  no_show: ['action', 'lesson_uid', 'reason'],
+  edit: ['action', 'lesson_uid', 'duration_minutes', 'type'],
 };
 
-/** Turns a booking or move into request_lesson arguments; the database checks the values. */
+/** Turns a request into request_lesson arguments; the database checks the values. */
 function lessonRequest(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw new BadQuery('Send a JSON object.');
   }
   const given = body as Record<string, unknown>;
   const action = given.action;
-  if (action !== 'book' && action !== 'move') throw new BadQuery('action must be "book" or "move".');
+  if (typeof action !== 'string' || !Object.hasOwn(REQUEST_FIELDS, action)) {
+    throw new BadQuery(`action must be one of: ${Object.keys(REQUEST_FIELDS).join(', ')}.`);
+  }
   for (const name of Object.keys(given)) {
     if (!REQUEST_FIELDS[action].includes(name)) {
-      throw new BadQuery(`${name} is not used to ${action} a lesson. Use: ${REQUEST_FIELDS[action].join(', ')}.`);
+      throw new BadQuery(`${name} is not used with ${action}. Use: ${REQUEST_FIELDS[action].join(', ')}.`);
     }
   }
-  for (const name of [action === 'book' ? 'student_uid' : 'lesson_uid', 'date', 'start_time']) {
+  const needed = REQUEST_FIELDS[action].filter((name) =>
+    ['student_uid', 'lesson_uid', 'date', 'start_time'].includes(name)
+  );
+  for (const name of needed) {
     if (typeof given[name] !== 'string') throw new BadQuery(`${name} is needed, as text.`);
   }
-  const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(given.start_time as string);
-  if (!time) throw new BadQuery('start_time must be 24-hour HH:MM, such as 14:30.');
-  const { duration_minutes: duration, type } = given;
+  const timed = needed.includes('start_time');
+  const time = timed ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(given.start_time as string) : null;
+  if (timed && !time) throw new BadQuery('start_time must be 24-hour HH:MM, such as 14:30.');
+  const { duration_minutes: duration, type, reason } = given;
   if (duration !== undefined && !Number.isInteger(duration)) {
     throw new BadQuery('duration_minutes must be a whole number.');
   }
   if (type !== undefined && typeof type !== 'string') throw new BadQuery('type must be text.');
+  if (reason !== undefined && typeof reason !== 'string') throw new BadQuery('reason must be text.');
   return {
     p_action: action,
-    p_date: given.date,
-    p_start_minutes: Number(time[1]) * 60 + Number(time[2]),
+    p_date: given.date ?? null,
+    p_start_minutes: time ? Number(time[1]) * 60 + Number(time[2]) : null,
     p_student_uid: given.student_uid ?? null,
     p_lesson_uid: given.lesson_uid ?? null,
     p_duration_minutes: duration ?? null,
     p_type: type ?? null,
+    p_reason: reason ?? null,
   };
 }
 
@@ -262,7 +274,7 @@ Deno.serve(async (request: Request) => {
   if (request.method !== 'GET') {
     return reply(
       405,
-      { error: 'Use GET to read, or POST to lesson_requests to book or move a lesson.' },
+      { error: 'Use GET to read, or POST to lesson_requests to book or change a lesson.' },
       { Allow: table === 'lesson_requests' ? 'GET, POST' : 'GET' }
     );
   }

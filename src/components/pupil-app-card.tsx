@@ -43,7 +43,7 @@ export function PupilAppCard({ student, onChange }: { student: Student; onChange
   const remove = () =>
     confirmDestructive(
       'Remove pupil app access?',
-      `${student.firstName} will no longer be able to see their lessons and progress, and what they saw is removed from the pupil app, their theory practice there included.`,
+      `${student.firstName} will no longer be able to see their lessons and progress, and their theory practice in the pupil app is deleted.`,
       'Remove access',
       async () => {
         await setPupilEmail(db, student.id, null);
