@@ -203,7 +203,7 @@ A helper can be given limited access: the `reader-api` Edge Function
 (`supabase/functions/`, Deno, deployed by hand, excluded from tsc and lint) checks an `x-api-key`,
 signs in as a dedicated Supabase user and forwards GETs; that user's row in `data_readers` allows
 SELECT on one owner's rows, restrictive policies block every write, and backups need
-`include_backups`. With `can_book` it may also POST bookings and moves, and with `can_edit` cancel, mark or edit lessons; these queue in `lesson_requests`
+`include_backups`. With `can_book` it may also POST bookings and moves, and with `can_edit` cancel, mark or edit lessons and add past ones; these queue in `lesson_requests`
 until one of the instructor's devices carries them out on its next sync (`db/lesson-requests.ts`). Setup, API calls and revocation are in `docs/read-only-access.md`.
 
 ## Roadmap

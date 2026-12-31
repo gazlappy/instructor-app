@@ -8,8 +8,8 @@
 --     their signed-in email, and may add their own theory-practice attempts;
 --   * a data reader (see data_readers below) reads one owner's rows and can change none of
 --     them; with `can_book` it may ask for a lesson to be booked or moved, and with `can_edit`
---     cancelled, marked or edited (lesson_requests), which the instructor app then checks and
---     carries out.
+--     cancelled, marked or edited, or a past one added (lesson_requests), which the instructor
+--     app then checks and carries out.
 --
 -- Private instructor notes (students.notes, lessons.notes) never reach the pupil-readable
 -- tables; they exist in the cloud only in diary_records and instructor_backups, which pupils
@@ -223,7 +223,7 @@ create policy pupil_insert on public.pupil_theory_attempts for insert to authent
 
 -- Helpers (e.g. an assistant). Each row lets one Supabase user read one owner's data and,
 -- with can_book, ask for lessons to be booked or moved; with can_edit, for them to be cancelled,
--- marked completed or no-show, or given another length or type. Managed only from the SQL editor: signed-in users cannot see or change this table.
+-- marked completed or no-show, or given another length or type, and for past ones to be added. Managed only from the SQL editor: signed-in users cannot see or change this table.
 -- Granting and revoking are described in docs/read-only-access.md.
 create table if not exists public.data_readers (
   reader_id uuid primary key references auth.users on delete cascade,
@@ -244,7 +244,7 @@ create table if not exists public.lesson_requests (
   reader_id uuid not null references public.data_readers on delete cascade,
   action text not null,
   student_uid text not null,
-  -- The lesson to change, or the uid the booked lesson will have.
+  -- The lesson to change, or the uid the new lesson will have.
   lesson_uid text not null,
   -- When it is to be; for a request that doesn't move the lesson, when it was.
   date text not null,
@@ -263,7 +263,7 @@ create index if not exists lesson_requests_owner_idx on public.lesson_requests (
 alter table public.lesson_requests add column if not exists reason text;
 alter table public.lesson_requests drop constraint if exists lesson_requests_action_check;
 alter table public.lesson_requests add constraint lesson_requests_action_check
-  check (action in ('book', 'move', 'cancel', 'complete', 'no_show', 'edit'));
+  check (action in ('book', 'record', 'move', 'cancel', 'complete', 'no_show', 'edit'));
 alter table public.lesson_requests enable row level security;
 
 -- Before p_reason was added.
@@ -296,8 +296,8 @@ declare
 begin
   select * into v_reader from data_readers where reader_id = auth.uid();
   v_owner := v_reader.owner_id;
-  if p_action is null or p_action not in ('book', 'move', 'cancel', 'complete', 'no_show', 'edit') then
-    raise exception 'action must be book, move, cancel, complete, no_show or edit.';
+  if p_action is null or p_action not in ('book', 'record', 'move', 'cancel', 'complete', 'no_show', 'edit') then
+    raise exception 'action must be book, record, move, cancel, complete, no_show or edit.';
   end if;
   if p_action in ('book', 'move') then
     if v_reader.can_book is not true then
@@ -307,15 +307,23 @@ begin
     raise exception 'Changing lessons is not switched on for this helper.' using errcode = '42501';
   end if;
 
-  if p_action in ('book', 'move') then
+  if p_action in ('book', 'record', 'move') then
     if p_date is null or p_date !~ '^\d{4}-\d{2}-\d{2}$' then
       raise exception 'date must be YYYY-MM-DD.';
     end if;
     if p_start_minutes is null or p_start_minutes not between 0 and 1439 then
       raise exception 'The start time is not valid.';
     end if;
-    if p_date::date + make_interval(mins => p_start_minutes) <= v_now then
-      raise exception 'That time has already passed.';
+    if p_action = 'record' then
+      if p_date::date + make_interval(mins => p_start_minutes) > v_now then
+        raise exception 'That time has not passed yet. Use book for a new lesson.';
+      end if;
+      if p_date::date < v_now::date - 1826 then
+        raise exception 'That date is more than five years ago.';
+      end if;
+    elsif p_date::date + make_interval(mins => p_start_minutes) <= v_now then
+      raise exception 'That time has already passed.%',
+        case when p_action = 'book' then ' Use record to add a past lesson.' else '' end;
     end if;
     if p_date::date > v_now::date + 366 then
       raise exception 'That date is more than a year away.';
@@ -323,7 +331,7 @@ begin
   elsif p_date is not null or p_start_minutes is not null then
     raise exception 'Use move to change the date or start time.';
   end if;
-  if p_action not in ('book', 'edit') and (p_duration_minutes is not null or p_type is not null) then
+  if p_action not in ('book', 'record', 'edit') and (p_duration_minutes is not null or p_type is not null) then
     raise exception 'Use edit to change the length or type.';
   end if;
   if p_duration_minutes is not null and p_duration_minutes not between 15 and 240 then
@@ -339,18 +347,19 @@ begin
     raise exception 'reason must be 200 characters or fewer.';
   end if;
 
-  if p_action = 'book' then
+  if p_action in ('book', 'record') then
     if p_lesson_uid is not null then
       raise exception 'lesson_uid is only for changing a lesson.';
     end if;
     if not exists (
-      select 1 from students where uid = p_student_uid and owner_id = v_owner and status <> 'passed'
+      select 1 from students where uid = p_student_uid and owner_id = v_owner
+        and (status <> 'passed' or p_action = 'record')
     ) then
-      raise exception 'No current pupil has that student_uid.';
+      raise exception 'No pupil who can have that lesson has that student_uid.';
     end if;
   else
     if p_student_uid is not null then
-      raise exception 'student_uid is only for booking a lesson.';
+      raise exception 'student_uid is only for adding a lesson.';
     end if;
     select * into v_lesson from lessons where uid = p_lesson_uid and owner_id = v_owner;
     if v_lesson.uid is null then
@@ -381,7 +390,7 @@ begin
     and r.duration_minutes is not distinct from p_duration_minutes
     and r.type is not distinct from p_type
     and r.reason is not distinct from v_reason
-    and (case when p_action = 'book'
+    and (case when p_action in ('book', 'record')
       then r.student_uid = p_student_uid
       else r.lesson_uid = p_lesson_uid end)
   limit 1;

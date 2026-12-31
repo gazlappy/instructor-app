@@ -3,7 +3,8 @@
 //   GET  /functions/v1/reader-api/<table>?<PostgREST query>     x-api-key: <key>
 //   POST /functions/v1/reader-api/lesson_requests               x-api-key: <key>
 //
-// The POST asks for a lesson to be booked, moved, cancelled, marked or edited. It changes nothing by itself: the database
+// The POST asks for a lesson to be booked, moved, cancelled, marked or edited, or for a past one to
+// be added. It changes nothing by itself: the database
 // checks and queues it (request_lesson), and the instructor app applies it to the diary.
 //
 // It allows only the columns listed below, then signs in as the dedicated reader user, so
@@ -179,6 +180,7 @@ async function callDatabase(path: string, body?: unknown): Promise<Response> {
 
 const REQUEST_FIELDS: Record<string, string[]> = {
   book: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
+  record: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
   move: ['action', 'lesson_uid', 'date', 'start_time'],
   cancel: ['action', 'lesson_uid', 'reason'],
   complete: ['action', 'lesson_uid'],

@@ -432,6 +432,7 @@ export async function setLessonStatus(
 /**
  * Scheduled lessons that overlap the proposed slot for the same instructor
  * or the same student. Used to warn when booking (and skip recurring copies).
+ * `past` counts every lesson that wasn't cancelled, for adding one that has already happened.
  */
 export function findLessonConflicts(
   db: SQLiteDatabase,
@@ -442,6 +443,7 @@ export function findLessonConflicts(
     startMinutes: number;
     durationMinutes: number;
     excludeLessonId?: number;
+    past?: boolean;
   }
 ): Promise<LessonListItem[]> {
   const params: (string | number)[] = [
@@ -451,7 +453,7 @@ export function findLessonConflicts(
     input.instructorId,
     input.studentId,
   ];
-  let where = `WHERE l.date = ? AND l.status = 'scheduled'
+  let where = `WHERE l.date = ? AND l.status ${input.past ? "!= 'cancelled'" : "= 'scheduled'"}
     AND l.start_minutes < ? AND l.start_minutes + l.duration_minutes > ?
     AND (l.instructor_id = ? OR l.student_id = ?)`;
   if (input.excludeLessonId) {

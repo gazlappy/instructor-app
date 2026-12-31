@@ -1,7 +1,7 @@
 # Helper access to Instructor Pro data
 
 How a helper (Bob's assistant Dev, for example) reads the school's cloud data and, if allowed,
-books, moves, cancels, marks and edits lessons. It can change nothing else. The URLs and publishable key here are public by design. The API key
+books, moves, cancels, marks and edits lessons, and adds past ones. It can change nothing else. The URLs and publishable key here are public by design. The API key
 and the reader's password are secrets: they never go in this repo, in chat or in a note.
 
 ## How it works
@@ -19,7 +19,7 @@ helper --x-api-key--> reader-api (Edge Function) --signs in as the reader user--
   Row-level security then lets it read the rows that instructor owns, blocks every direct write,
   and hides `instructor_backups` (the full diary) unless the grant sets `include_backups`.
 - **Changing lessons** (booking and moving only if the grant sets `can_book`; cancelling, marking
-  completed or no-show, and changing length or type only if it sets `can_edit`): the `POST` calls the database
+  completed or no-show, changing length or type, and adding past lessons only if it sets `can_edit`): the `POST` calls the database
   function `request_lesson`, which checks the request and queues it in `lesson_requests`. The
   instructor app does the work: whichever of Bob's devices syncs next checks for
   clashes, working hours and stale moves, changes the diary
@@ -87,7 +87,8 @@ header or JWT means verification is still on; one about function secrets means s
 
 ## Changing lessons: on and off
 
-In the SQL editor. `can_book` is booking and moving; `can_edit` is cancelling, marking and editing. On:
+In the SQL editor. `can_book` is booking and moving; `can_edit` is cancelling, marking,
+editing and adding past lessons. On:
 
 ```sql
 update public.data_readers set can_book = true, can_edit = true where note = 'Read-only assistant';
@@ -153,6 +154,12 @@ GET /pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
 POST /lesson_requests
 {"action": "book", "student_uid": "<uid>", "date": "2027-01-12", "start_time": "14:30", "duration_minutes": 60}
 
+# Add a lesson that has already happened, up to five years back. It goes in as completed. The rest is
+# as for book, except that working hours don't matter and the pupil may have passed. It is rejected if
+# the diary already has a lesson then, so check /lessons first. book is only for the future.
+POST /lesson_requests
+{"action": "record", "student_uid": "<uid>", "date": "2026-11-03", "start_time": "14:30", "duration_minutes": 60}
+
 # Move an upcoming scheduled lesson. Its length and type stay the same.
 POST /lesson_requests
 {"action": "move", "lesson_uid": "<uid>", "date": "2027-01-13", "start_time": "10:00"}
@@ -182,7 +189,7 @@ Wait for one request about a lesson to be `applied` before sending another about
 Check it again after about 30 seconds: `applied` means it is in the diary, `rejected` means it
 isn't and `message` says why. It stays `pending` while Bob's app is closed, so say "waiting for
 your app", never "booked" or "cancelled", until it is `applied`. Sending an identical request while one is
-pending returns the same one. Outcomes are kept for 30 days.
+pending returns the same one. At most 20 can wait at once: send a long list of past lessons in batches. Outcomes are kept for 30 days.
 
 There are no foreign keys between the cloud tables, so join in your own code by `uid`
 (`lessons.student_uid` → `students.uid`, `skill_progress.skill_uid` → `skills.uid`).

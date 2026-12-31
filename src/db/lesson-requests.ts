@@ -13,10 +13,10 @@ import { getSettings } from './settings';
 import { addNotice } from './sync/notices';
 import { type Lesson, LESSON_TYPE_LABELS, type LessonType } from './types';
 
-import { formatMinutes, shortDayTitle, todayKey } from '@/lib/dates';
+import { formatDateUK, formatMinutes, shortDayTitle, todayKey } from '@/lib/dates';
 
 /** Everything this version can carry out: the cloud hands over nothing else. */
-export const REQUEST_ACTIONS = ['book', 'move', 'cancel', 'complete', 'no_show', 'edit'] as const;
+export const REQUEST_ACTIONS = ['book', 'record', 'move', 'cancel', 'complete', 'no_show', 'edit'] as const;
 
 export interface LessonRequest {
   id: string;
@@ -40,6 +40,7 @@ export interface RequestOutcome {
 
 const VERBS: Record<LessonRequest['action'], string> = {
   book: 'book',
+  record: 'add',
   move: 'move',
   cancel: 'cancel',
   complete: 'mark as completed',
@@ -52,6 +53,7 @@ const NEW_STATUS = { cancel: 'cancelled', complete: 'completed', no_show: 'no_sh
 function alreadyDone(request: LessonRequest, lesson: Lesson): boolean {
   switch (request.action) {
     case 'book':
+    case 'record':
       return true;
     case 'move':
       return lesson.date === request.date && lesson.startMinutes === request.start_minutes;
@@ -72,7 +74,8 @@ function alreadyDone(request: LessonRequest, lesson: Lesson): boolean {
 export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequest): Promise<RequestOutcome> {
   const settings = await getSettings(db);
   const clock = (minutes: number) => formatMinutes(minutes, settings.use12HourTime);
-  const when = `${shortDayTitle(request.date)}, ${clock(request.start_minutes)}`;
+  const day = request.action === 'record' ? formatDateUK(request.date) : shortDayTitle(request.date);
+  const when = `${day}, ${clock(request.start_minutes)}`;
 
   const student = await getStudentByUid(db, request.student_uid);
   if (!student) return { status: 'rejected', message: 'That pupil is no longer available.' };
@@ -84,9 +87,9 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
   };
 
   const lesson = await getLessonByUid(db, request.lesson_uid);
-  if (request.action === 'book') {
+  if (request.action === 'book' || request.action === 'record') {
     if (lesson) return { status: 'applied', message: null };
-    if (student.status === 'passed') return reject('That pupil has passed.');
+    if (student.status === 'passed' && request.action === 'book') return reject('That pupil has passed.');
   } else {
     if (!lesson) return reject('That lesson is no longer in the diary.');
     if (alreadyDone(request, lesson)) return { status: 'applied', message: null };
@@ -116,7 +119,9 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
     return { status: 'applied', message: null };
   }
 
-  if (request.action !== 'edit') {
+  if (request.action === 'record') {
+    if (!started) return reject('That time has not passed yet.');
+  } else if (request.action !== 'edit') {
     if (started) return reject('That time has already passed.');
     if (request.start_minutes < settings.dayStartMinutes || request.start_minutes > settings.dayEndMinutes) {
       return reject(
@@ -134,7 +139,9 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
   };
   // A lesson that already overlaps another can still be shortened or given another type.
   const needsRoom = request.action !== 'edit' || slot.durationMinutes > (lesson?.durationMinutes ?? 0);
-  const clashes = needsRoom ? await findLessonConflicts(db, { ...slot, excludeLessonId: lesson?.id }) : [];
+  const clashes = needsRoom
+    ? await findLessonConflicts(db, { ...slot, excludeLessonId: lesson?.id, past: request.action === 'record' })
+    : [];
   if (clashes.length > 0) return reject('That time clashes with something else in the diary.');
 
   if (lesson && request.action === 'edit') {
@@ -153,10 +160,10 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
       ...slot,
       uid: request.lesson_uid,
       type: request.type ?? settings.defaultLessonType,
-      pickupLocation: student.pickupAddress,
-      status: 'scheduled',
+      pickupLocation: request.action === 'record' ? null : student.pickupAddress,
+      status: request.action === 'record' ? 'completed' : 'scheduled',
     });
-    await tell(`Booked ${name}, ${when} (${slot.durationMinutes} min)`);
+    await tell(`${request.action === 'record' ? 'Added past lesson:' : 'Booked'} ${name}, ${when} (${slot.durationMinutes} min)`);
   }
   return { status: 'applied', message: null };
 }
