@@ -20,6 +20,7 @@ import {
   getStudent,
   getStudentStats,
   listMockTestsForStudent,
+  listNextTests,
   listRecapsForStudent,
   listUpcomingLessonsForStudent,
   setSkillLevel,
@@ -32,10 +33,12 @@ import {
   type SkillProgressRow,
 } from '@/db/types';
 import { useQuery } from '@/db/use-query';
+import { useAppSettings } from '@/hooks/app-settings';
 import { useTheme } from '@/hooks/use-theme';
 import { confirmDestructive } from '@/lib/alert';
 import { formatDateUK, fromDateKey, shortDayTitle, todayKey } from '@/lib/dates';
 import { mapsUrl } from '@/lib/links';
+import { testDayText } from '@/lib/test-time';
 
 function ageFromDob(dob: string): number | null {
   const birth = fromDateKey(dob);
@@ -80,6 +83,7 @@ export default function StudentDetailScreen() {
   const db = useSQLiteContext();
   const router = useRouter();
   const theme = useTheme();
+  const { settings } = useAppSettings();
 
   const { data: student, refresh: refreshStudent } = useQuery((db) => getStudent(db, studentId), [studentId]);
   const { data: progress, refresh: refreshProgress } = useQuery(
@@ -90,6 +94,7 @@ export default function StudentDetailScreen() {
     (db) => listUpcomingLessonsForStudent(db, studentId, todayKey()),
     [studentId]
   );
+  const { data: nextTests } = useQuery((db) => listNextTests(db, todayKey()));
   const { data: stats } = useQuery((db) => getStudentStats(db, studentId, todayKey()), [studentId]);
   const { data: mockTests, refresh: refreshMockTests } = useQuery(
     (db) => listMockTestsForStudent(db, studentId),
@@ -136,6 +141,7 @@ export default function StudentDetailScreen() {
     student.emergencyContact ? { text: `🆘 ${student.emergencyContact}` } : null,
   ].filter(Boolean) as { text: string; url?: string }[];
 
+  const testDay = testDayText(nextTests?.get(studentId), student.testDate, settings.use12HourTime);
   const licenceLines = [
     age !== null && `${age} years old`,
     TRANSMISSION_LABELS[student.transmission],
@@ -143,8 +149,7 @@ export default function StudentDetailScreen() {
     student.theoryPassed
       ? `Theory passed${student.theoryTestDate ? ` ${formatDateUK(student.theoryTestDate)}` : ''} ✓`
       : 'Theory not passed yet',
-    student.testDate &&
-      `Driving test: ${formatDateUK(student.testDate)}${student.testCentre ? ` at ${student.testCentre}` : ''}`,
+    testDay && `Driving test: ${testDay}${student.testCentre ? ` · ${student.testCentre}` : ''}`,
   ].filter(Boolean) as string[];
 
   return (

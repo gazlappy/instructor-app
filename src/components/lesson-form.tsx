@@ -33,6 +33,7 @@ import { useAppSettings } from '@/hooks/app-settings';
 import { useTheme } from '@/hooks/use-theme';
 import { confirmDestructive, showAlert } from '@/lib/alert';
 import { addDays, formatDateUK, formatMinutes, todayKey } from '@/lib/dates';
+import { isWithinLesson, parseTestTime, TEST_BOOKING_MINUTES, TEST_LEAD_MINUTES } from '@/lib/test-time';
 
 /** Total weekly bookings offered by the "Repeat weekly" picker (1 = just this lesson). */
 const REPEAT_OPTIONS = [1, 4, 8, 12] as const;
@@ -66,6 +67,9 @@ export function LessonForm({
   // null = untouched; falls back to the default duration from Settings.
   const [durationMinutes, setDurationMinutes] = useState<number | null>(existing?.durationMinutes ?? null);
   const [type, setType] = useState<LessonType>(existing?.type ?? settings.defaultLessonType);
+  const [testTime, setTestTime] = useState(
+    existing?.testMinutes != null ? formatMinutes(existing.testMinutes, settings.use12HourTime) : ''
+  );
   // null = untouched; falls back to the student's pickup address for new lessons.
   const [pickupLocation, setPickupLocation] = useState<string | null>(
     existing ? (existing.pickupLocation ?? '') : null
@@ -97,6 +101,14 @@ export function LessonForm({
     () => (students ?? []).filter((s) => s.status !== 'passed' || s.id === studentId),
     [students, studentId]
   );
+
+  const enterTestTime = (text: string) => {
+    setTestTime(text);
+    const minutes = parseTestTime(text);
+    if (minutes === null || minutes < TEST_LEAD_MINUTES) return;
+    setStartMinutes(minutes - TEST_LEAD_MINUTES);
+    setDurationMinutes(TEST_BOOKING_MINUTES);
+  };
 
   const pickStudent = (id: number) => {
     setStudentId(id);
@@ -136,6 +148,17 @@ export function LessonForm({
       showAlert('Add an instructor first', 'Create an instructor in the Settings tab.');
       return;
     }
+    const testMinutes = type === 'driving_test' && testTime.trim() ? parseTestTime(testTime) : null;
+    if (type === 'driving_test' && testTime.trim()) {
+      if (testMinutes === null) {
+        showAlert('Check the test time', 'Enter it like 9:07 or 14:07.');
+        return;
+      }
+      if (!isWithinLesson(testMinutes, startMinutes, effectiveDuration)) {
+        showAlert('Check the test time', 'It needs to be between the start and end of the lesson.');
+        return;
+      }
+    }
     const cancelled = status === 'cancelled' || status === 'no_show';
     const input = {
       studentId,
@@ -143,6 +166,7 @@ export function LessonForm({
       date,
       startMinutes,
       durationMinutes: effectiveDuration,
+      testMinutes,
       type,
       pickupLocation: effectivePickup.trim() || null,
       notes: notes.trim() || null,
@@ -292,6 +316,15 @@ export function LessonForm({
               </Field>
             </View>
           </View>
+          {type === 'driving_test' && (
+            <Field label="Test time">
+              <FormInput value={testTime} onChangeText={enterTestTime} placeholder="e.g. 9:07" />
+              <ThemedText type="small" themeColor="textSecondary">
+                When the test itself starts. The lesson is set to start an hour before it and last two
+                hours, which you can change above.
+              </ThemedText>
+            </Field>
+          )}
           {settings.hourlyRate > 0 && (
             <ThemedText type="small" themeColor="textSecondary">
               Estimated price: {settings.currency}

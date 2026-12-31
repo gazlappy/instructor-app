@@ -67,6 +67,7 @@ const FIELD_LABELS: Record<string, string> = {
   pupil_email: 'pupil app email',
   start_minutes: 'start time',
   duration_minutes: 'length in minutes',
+  test_minutes: 'test time',
   cancellation_reason: 'cancellation reason',
   skills: 'skills covered',
 };
@@ -133,7 +134,7 @@ function settingText(value: string): string {
 
 function show(field: string, value: Value, diary: Diary): string {
   if (value === null || value === '') return 'nothing';
-  if (field === 'start_minutes') return formatMinutes(Number(value));
+  if (field === 'start_minutes' || field === 'test_minutes') return formatMinutes(Number(value));
   if (field === 'date') return shortDayTitle(String(value));
   if (field === 'theory_passed') return value ? 'yes' : 'no';
   if (field === 'student' || field === 'instructor') {

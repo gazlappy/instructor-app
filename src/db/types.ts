@@ -95,6 +95,8 @@ export interface Lesson {
   date: string; // YYYY-MM-DD (local)
   startMinutes: number; // minutes past midnight
   durationMinutes: number;
+  /** When a driving test itself starts, in minutes past midnight. */
+  testMinutes: number | null;
   type: LessonType;
   pickupLocation: string | null;
   notes: string | null;

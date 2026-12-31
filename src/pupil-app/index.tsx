@@ -20,7 +20,8 @@ import {
 } from '@/db/types';
 import { usePupilSession } from '@/hooks/pupil-session';
 import { useTheme } from '@/hooks/use-theme';
-import { formatDateUK, formatTimeRange, shortDayTitle, todayKey } from '@/lib/dates';
+import { formatDateUK, formatMinutes, formatTimeRange, shortDayTitle, todayKey } from '@/lib/dates';
+import { shownTestTime, testDayText } from '@/lib/test-time';
 import { type PupilData } from '@/lib/pupil-data';
 
 function SectionTitle({ label }: { label: string }) {
@@ -32,9 +33,19 @@ function SectionTitle({ label }: { label: string }) {
 }
 
 
+/** A lesson as the test-time helpers take it. */
+const testInfo = (lesson: PupilData['lessons'][number]) => ({
+  date: lesson.date,
+  type: lesson.type,
+  startMinutes: lesson.start_minutes,
+  durationMinutes: lesson.duration_minutes,
+  testMinutes: lesson.test_minutes,
+});
+
 function LessonRow({ lesson }: { lesson: PupilData['lessons'][number] }) {
   const theme = useTheme();
   const isTest = lesson.type === 'driving_test';
+  const testTime = shownTestTime(testInfo(lesson));
   const inactive = lesson.status === 'cancelled' || lesson.status === 'no_show';
   return (
     <ThemedView type="backgroundElement" style={[styles.plate, inactive && styles.inactive]}>
@@ -52,6 +63,11 @@ function LessonRow({ lesson }: { lesson: PupilData['lessons'][number] }) {
           {formatTimeRange(lesson.start_minutes, lesson.duration_minutes)} ·{' '}
           {LESSON_TYPE_LABELS[lesson.type as LessonType] ?? lesson.type}
         </ThemedText>
+        {testTime !== null && (
+          <ThemedText type="smallBold" themeColor="success">
+            Your test is at {formatMinutes(testTime)}
+          </ThemedText>
+        )}
         <ThemedText type="small" themeColor={inactive ? 'danger' : 'textSecondary'}>
           {inactive
             ? `Cancelled${lesson.cancellation_reason ? ` — ${lesson.cancellation_reason}` : ''}`
@@ -103,6 +119,9 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
     .filter((l) => !(l.date >= today && l.status === 'scheduled'))
     .reverse();
   const student = data.student;
+  const nextTest = upcoming.find((l) => l.type === 'driving_test');
+  const testDay = testDayText(nextTest && testInfo(nextTest), student.test_date);
+  const testDetails = testDay && `${testDay}${student.test_centre ? ` · ${student.test_centre}` : ''}`;
   const skillName = new Map(data.skills.map((s) => [s.uid, s.name]));
   const totalLevels = data.skills.reduce((sum, s) => sum + s.level, 0);
   const percent = data.skills.length
@@ -166,9 +185,7 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
       <RoadProgress percent={percent} />
       <ThemedText type="small" themeColor="textSecondary">
         {percent}% of the way through the syllabus.
-        {data.student.test_date
-          ? ` Driving test: ${formatDateUK(data.student.test_date)}${data.student.test_centre ? ` at ${data.student.test_centre}` : ''}.`
-          : ''}
+        {testDetails ? ` Driving test: ${testDetails}.` : ''}
         {data.student.theory_passed ? ' Theory test passed ✓' : ''}
       </ThemedText>
 
@@ -266,11 +283,7 @@ function Dashboard({ data, onSignOut }: { data: PupilData; onSignOut: () => void
         />
         <DetailRow
           label="Driving test"
-          value={
-            student.test_date
-              ? `${formatDateUK(student.test_date)}${student.test_centre ? ` at ${student.test_centre}` : ''}`
-              : 'Not booked yet'
-          }
+          value={testDetails ?? 'Not booked yet'}
         />
       </ThemedView>
       <ThemedText type="small" themeColor="textSecondary">

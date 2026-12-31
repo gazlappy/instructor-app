@@ -30,7 +30,7 @@ export const TABLES: Table[] = [
     table: 'lessons',
     columns: [
       'date', 'start_minutes', 'duration_minutes', 'type', 'pickup_location', 'notes', 'status',
-      'cancellation_reason', 'created_at',
+      'cancellation_reason', 'test_minutes', 'created_at',
     ],
     refs: [
       { field: 'student', column: 'student_id', kind: 'student' },

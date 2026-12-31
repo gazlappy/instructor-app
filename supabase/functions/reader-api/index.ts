@@ -30,7 +30,7 @@ const COLUMNS: Record<string, string[]> = {
   ],
   lessons: [
     'uid', 'student_uid', 'instructor_uid', 'date', 'start_minutes', 'duration_minutes', 'type',
-    'status', 'cancellation_reason',
+    'status', 'cancellation_reason', 'test_minutes',
   ],
   skills: ['uid', 'category', 'name', 'sort'],
   skill_progress: ['student_uid', 'skill_uid', 'level', 'updated_at'],
@@ -44,7 +44,7 @@ const COLUMNS: Record<string, string[]> = {
   ],
   lesson_requests: [
     'id', 'action', 'student_uid', 'lesson_uid', 'date', 'start_minutes', 'duration_minutes',
-    'type', 'reason', 'from_date', 'from_start_minutes', 'status', 'message', 'created_at', 'resolved_at',
+    'type', 'test_minutes', 'reason', 'from_date', 'from_start_minutes', 'status', 'message', 'created_at', 'resolved_at',
   ],
   // `data` is the whole diary, blocked details included; rows appear only with include_backups.
   instructor_backups: ['slot', 'saved_at', 'schema_version', 'student_count', 'lesson_count', 'data'],
@@ -179,14 +179,21 @@ async function callDatabase(path: string, body?: unknown): Promise<Response> {
 }
 
 const REQUEST_FIELDS: Record<string, string[]> = {
-  book: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
-  record: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type'],
+  book: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type', 'test_time'],
+  record: ['action', 'student_uid', 'date', 'start_time', 'duration_minutes', 'type', 'test_time'],
   move: ['action', 'lesson_uid', 'date', 'start_time'],
   cancel: ['action', 'lesson_uid', 'reason'],
   complete: ['action', 'lesson_uid'],
   no_show: ['action', 'lesson_uid', 'reason'],
-  edit: ['action', 'lesson_uid', 'duration_minutes', 'type'],
+  edit: ['action', 'lesson_uid', 'duration_minutes', 'type', 'test_time'],
 };
+
+/** 24-hour HH:MM as minutes past midnight. */
+function clockTime(name: string, value: unknown): number {
+  const time = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null;
+  if (!time) throw new BadQuery(`${name} must be 24-hour HH:MM, such as 14:30.`);
+  return Number(time[1]) * 60 + Number(time[2]);
+}
 
 /** Turns a request into request_lesson arguments; the database checks the values. */
 function lessonRequest(body: unknown): Record<string, unknown> {
@@ -204,14 +211,17 @@ function lessonRequest(body: unknown): Record<string, unknown> {
     }
   }
   const needed = REQUEST_FIELDS[action].filter((name) =>
-    ['student_uid', 'lesson_uid', 'date', 'start_time'].includes(name)
+    ['student_uid', 'lesson_uid', 'date'].includes(name)
   );
   for (const name of needed) {
     if (typeof given[name] !== 'string') throw new BadQuery(`${name} is needed, as text.`);
   }
-  const timed = needed.includes('start_time');
-  const time = timed ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(given.start_time as string) : null;
-  if (timed && !time) throw new BadQuery('start_time must be 24-hour HH:MM, such as 14:30.');
+  const test = given.test_time === undefined ? null : clockTime('test_time', given.test_time);
+  let start: number | null = null;
+  if (REQUEST_FIELDS[action].includes('start_time')) {
+    // A driving test starts with an hour's lesson, unless told otherwise.
+    start = given.start_time === undefined && test !== null ? test - 60 : clockTime('start_time', given.start_time);
+  }
   const { duration_minutes: duration, type, reason } = given;
   if (duration !== undefined && !Number.isInteger(duration)) {
     throw new BadQuery('duration_minutes must be a whole number.');
@@ -221,12 +231,13 @@ function lessonRequest(body: unknown): Record<string, unknown> {
   return {
     p_action: action,
     p_date: given.date ?? null,
-    p_start_minutes: time ? Number(time[1]) * 60 + Number(time[2]) : null,
+    p_start_minutes: start,
     p_student_uid: given.student_uid ?? null,
     p_lesson_uid: given.lesson_uid ?? null,
     p_duration_minutes: duration ?? null,
     p_type: type ?? null,
     p_reason: reason ?? null,
+    p_test_minutes: test,
   };
 }
 

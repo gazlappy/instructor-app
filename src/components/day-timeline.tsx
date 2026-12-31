@@ -5,6 +5,7 @@ import { Spacing } from '@/constants/theme';
 import { LESSON_TYPE_LABELS, type LessonListItem } from '@/db/types';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMinutes } from '@/lib/dates';
+import { shownTestTime } from '@/lib/test-time';
 
 const PX_PER_MIN = 1.1;
 const LABEL_WIDTH = 44;
@@ -136,6 +137,7 @@ export function DayTimeline({
         {placed.map(({ lesson, col, cols }) => {
           const inactive = lesson.status === 'cancelled' || lesson.status === 'no_show';
           const isTest = lesson.type === 'driving_test';
+          const testTime = shownTestTime(lesson);
           const widthPct = 100 / cols;
           const blockHeight = Math.max(lesson.durationMinutes * PX_PER_MIN - 3, 26);
           const compact = blockHeight < 52;
@@ -169,8 +171,14 @@ export function DayTimeline({
               </View>
               <View style={styles.plateBody}>
                 <ThemedText type="smallBold" numberOfLines={1} style={styles.plateTitle}>
+                  {compact && testTime !== null ? `Test ${formatMinutes(testTime, use12HourTime)} · ` : ''}
                   {lesson.studentFirstName} {lesson.studentLastName}
                 </ThemedText>
+                {!compact && testTime !== null && (
+                  <ThemedText type="smallBold" themeColor="success" numberOfLines={1} style={styles.plateTitle}>
+                    Test at {formatMinutes(testTime, use12HourTime)}
+                  </ThemedText>
+                )}
                 {!compact && (
                   <View style={styles.metaRow}>
                     <View style={[styles.instructorDot, { backgroundColor: lesson.instructorColor }]} />

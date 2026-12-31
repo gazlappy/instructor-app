@@ -37,7 +37,7 @@ npx tsc --noEmit && npx expo lint
 Schema is versioned with `PRAGMA user_version`. The runner in `schema.ts` stamps the
 version after **each** step and re-runs the idempotent `CREATE TABLE IF NOT EXISTS`
 steps every launch, so a database whose version was stamped ahead of its actual schema
-heals itself. Current version: **10**.
+heals itself. Current version: **11**.
 
 Tables: `instructors`, `students`, `lessons`, `skills`, `skill_progress`, `settings`
 (key/value), `theory_attempts`, `lesson_recaps`, `mock_test_results`.
@@ -104,6 +104,8 @@ In every bank, the correct option is index `0`; options are shuffled at quiz tim
 - **Dates** are stored ISO (`YYYY-MM-DD`, sortable) and displayed UK-style via
   `formatDateUK`. Times are minutes past midnight, formatted by `formatMinutes`
   honouring the 12/24-hour setting.
+- **Driving tests** are booked from an hour before the test, for two hours. `lessons.test_minutes` is when the
+  test itself starts; show it through `shownTestTime` (`lib/test-time.ts`).
 - **Deleted elsewhere**: a record can vanish while its screen is open. Forms use `useLastPresent` and
   say so when saving.
 - **Alerts**: use the helpers in `src/lib/alert.ts` — `Alert.alert` is a no-op on

@@ -54,7 +54,8 @@ export function supabaseCloud(owner: string): Cloud {
               p_owner: owner,
               p_device: device,
               p_cursor: cursor,
-              p_actions: REQUEST_ACTIONS,
+              // The last says that this version keeps the test time of a driving test.
+              p_actions: [...REQUEST_ACTIONS, 'test_time'],
             });
             return requests.sort((a, b) => a.created_at.localeCompare(b.created_at));
           },

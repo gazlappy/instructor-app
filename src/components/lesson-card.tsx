@@ -7,6 +7,7 @@ import { LESSON_TYPE_LABELS, LESSON_STATUS_LABELS, type LessonListItem } from '@
 import { useAppSettings } from '@/hooks/app-settings';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMinutes, formatTimeRange } from '@/lib/dates';
+import { shownTestTime } from '@/lib/test-time';
 
 export function LessonCard({
   lesson,
@@ -21,6 +22,7 @@ export function LessonCard({
   const { settings } = useAppSettings();
   const inactive = lesson.status === 'cancelled' || lesson.status === 'no_show';
   const isTest = lesson.type === 'driving_test';
+  const testTime = shownTestTime(lesson);
 
   return (
     <Pressable onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
@@ -45,6 +47,11 @@ export function LessonCard({
               </ThemedText>
             )}
           </View>
+          {testTime !== null && (
+            <ThemedText type="smallBold" themeColor="success">
+              Test at {formatMinutes(testTime, settings.use12HourTime)}
+            </ThemedText>
+          )}
           <View style={styles.metaRow}>
             <View style={[styles.instructorDot, { backgroundColor: lesson.instructorColor }]} />
             <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.meta}>

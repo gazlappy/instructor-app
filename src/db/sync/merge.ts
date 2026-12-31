@@ -51,7 +51,7 @@ export const PARENTS: Record<Kind, { field: string; kind: Kind; optional?: boole
 /** Fields that only make sense together, so they are never taken from two devices. */
 const GROUPS: Partial<Record<Kind, string[][]>> = {
   lesson: [
-    ['date', 'start_minutes', 'duration_minutes'],
+    ['date', 'start_minutes', 'duration_minutes', 'test_minutes'],
     ['status', 'cancellation_reason'],
   ],
   progress: [['level', 'updated_at']],

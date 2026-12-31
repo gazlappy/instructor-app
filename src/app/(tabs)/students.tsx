@@ -8,13 +8,14 @@ import { ThemedView } from '@/components/themed-view';
 import { Fab } from '@/components/ui/fab';
 import { FormInput } from '@/components/ui/form';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { listStudents } from '@/db/queries';
+import { listNextTests, listStudents } from '@/db/queries';
 import { STUDENT_STATUS_LABELS, type StudentListItem } from '@/db/types';
 import { useQuery } from '@/db/use-query';
 import { useAppSettings } from '@/hooks/app-settings';
 import { useTabReset } from '@/hooks/tab-reset';
 import { useTheme } from '@/hooks/use-theme';
-import { formatDateUK, todayKey } from '@/lib/dates';
+import { todayKey } from '@/lib/dates';
+import { testDayText } from '@/lib/test-time';
 
 function initials(student: StudentListItem): string {
   return `${student.firstName[0] ?? ''}${student.lastName[0] ?? ''}`.toUpperCase();
@@ -35,6 +36,12 @@ export default function StudentsScreen() {
       }),
     [search, settings.showPassedStudents, settings.studentSort]
   );
+
+  const { data: nextTests } = useQuery((db) => listNextTests(db, todayKey()));
+  const testDay = (student: StudentListItem) =>
+    student.status === 'passed'
+      ? null
+      : testDayText(nextTests?.get(student.id), student.testDate, settings.use12HourTime);
 
   // Re-tapping the Students tab clears the search.
   useTabReset('/students', () => setSearch(''));
@@ -67,8 +74,12 @@ export default function StudentsScreen() {
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
                     {item.instructorName}
-                    {item.testDate ? ` · Test ${formatDateUK(item.testDate)}` : ''}
                   </ThemedText>
+                  {testDay(item) && (
+                    <ThemedText type="smallBold" themeColor="success">
+                      Test {testDay(item)}
+                    </ThemedText>
+                  )}
                 </View>
                 {item.status !== 'active' && (
                   <ThemedText

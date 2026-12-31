@@ -63,6 +63,8 @@ create table if not exists public.lessons (
   status text not null,
   cancellation_reason text
 );
+-- When a driving test itself starts, in minutes past midnight.
+alter table public.lessons add column if not exists test_minutes integer;
 create index if not exists lessons_student_idx on public.lessons (student_uid);
 
 create table if not exists public.skills (
@@ -261,13 +263,15 @@ create table if not exists public.lesson_requests (
 );
 create index if not exists lesson_requests_owner_idx on public.lesson_requests (owner_id, status);
 alter table public.lesson_requests add column if not exists reason text;
+alter table public.lesson_requests add column if not exists test_minutes integer;
 alter table public.lesson_requests drop constraint if exists lesson_requests_action_check;
 alter table public.lesson_requests add constraint lesson_requests_action_check
   check (action in ('book', 'record', 'move', 'cancel', 'complete', 'no_show', 'edit'));
 alter table public.lesson_requests enable row level security;
 
--- Before p_reason was added.
+-- Before p_reason and p_test_minutes were added.
 drop function if exists public.request_lesson(text, text, integer, text, text, integer, text);
+drop function if exists public.request_lesson(text, text, integer, text, text, integer, text, text);
 
 -- Security definer: the only way a reader can add a request, so every check lives here.
 create or replace function public.request_lesson(
@@ -278,7 +282,8 @@ create or replace function public.request_lesson(
   p_lesson_uid text default null,
   p_duration_minutes integer default null,
   p_type text default null,
-  p_reason text default null
+  p_reason text default null,
+  p_test_minutes integer default null
 )
 returns public.lesson_requests
 language plpgsql
@@ -340,6 +345,21 @@ begin
   if p_type is not null and p_type not in ('lesson', 'mock_test', 'driving_test') then
     raise exception 'type must be lesson, mock_test or driving_test.';
   end if;
+  if p_test_minutes is not null then
+    if p_action not in ('book', 'record', 'edit') then
+      raise exception 'Use edit to change the test time.';
+    end if;
+    if p_action <> 'edit' then
+      if p_type is distinct from 'driving_test' then
+        raise exception 'A test time needs the type driving_test.';
+      end if;
+      -- An hour before the test and an hour for it.
+      p_duration_minutes := coalesce(p_duration_minutes, 120);
+      if p_test_minutes < p_start_minutes or p_test_minutes >= p_start_minutes + p_duration_minutes then
+        raise exception 'The test time must be during the lesson.';
+      end if;
+    end if;
+  end if;
   if v_reason is not null and p_action not in ('cancel', 'no_show') then
     raise exception 'reason is only for cancel and no_show.';
   end if;
@@ -376,8 +396,19 @@ begin
       and v_lesson.date::date + make_interval(mins => v_lesson.start_minutes) > v_now then
       raise exception 'That lesson has not started yet.';
     end if;
-    if p_action = 'edit' and p_duration_minutes is null and p_type is null then
-      raise exception 'Give a new duration_minutes, type or both.';
+    if p_action = 'edit' then
+      if p_duration_minutes is null and p_type is null and p_test_minutes is null then
+        raise exception 'Give a new duration_minutes, type or test time.';
+      end if;
+      if p_test_minutes is not null then
+        if coalesce(p_type, v_lesson.type) <> 'driving_test' then
+          raise exception 'A test time needs the type driving_test.';
+        end if;
+        if p_test_minutes < v_lesson.start_minutes
+          or p_test_minutes >= v_lesson.start_minutes + coalesce(p_duration_minutes, v_lesson.duration_minutes) then
+          raise exception 'The test time must be during the lesson. Move the lesson first.';
+        end if;
+      end if;
     end if;
   end if;
 
@@ -389,6 +420,7 @@ begin
     and r.start_minutes = coalesce(p_start_minutes, v_lesson.start_minutes)
     and r.duration_minutes is not distinct from p_duration_minutes
     and r.type is not distinct from p_type
+    and r.test_minutes is not distinct from p_test_minutes
     and r.reason is not distinct from v_reason
     and (case when p_action in ('book', 'record')
       then r.student_uid = p_student_uid
@@ -403,13 +435,13 @@ begin
 
   insert into lesson_requests (
     id, owner_id, reader_id, action, student_uid, lesson_uid, date, start_minutes,
-    duration_minutes, type, reason, from_date, from_start_minutes
+    duration_minutes, type, test_minutes, reason, from_date, from_start_minutes
   ) values (
     v_id, v_owner, auth.uid(), p_action,
     coalesce(v_lesson.student_uid, p_student_uid),
     coalesce(v_lesson.uid, replace(v_id::text, '-', '')),
     coalesce(p_date, v_lesson.date), coalesce(p_start_minutes, v_lesson.start_minutes),
-    p_duration_minutes, p_type, v_reason, v_lesson.date, v_lesson.start_minutes
+    p_duration_minutes, p_type, p_test_minutes, v_reason, v_lesson.date, v_lesson.start_minutes
   )
   returning * into v_row;
   return v_row;
@@ -492,9 +524,9 @@ grant execute on function public.my_student_uids(), public.my_school_owner_ids()
 revoke all on public.data_readers from anon, authenticated;
 revoke all on public.lesson_requests from anon, authenticated;
 grant select, update, delete on public.lesson_requests to authenticated;
-revoke execute on function public.request_lesson(text, text, integer, text, text, integer, text, text)
+revoke execute on function public.request_lesson(text, text, integer, text, text, integer, text, text, integer)
   from public, anon;
-grant execute on function public.request_lesson(text, text, integer, text, text, integer, text, text)
+grant execute on function public.request_lesson(text, text, integer, text, text, integer, text, text, integer)
   to authenticated;
 revoke all on
   public.schools, public.instructors, public.students, public.lessons, public.skills,
@@ -804,16 +836,17 @@ begin
     and not exists (select 1 from pg_temp.shown_lessons l where l.uid = t.uid);
   insert into public.lessons as t (
     uid, owner_id, student_uid, instructor_uid, date, start_minutes, duration_minutes, type,
-    pickup_location, status, cancellation_reason)
+    pickup_location, status, cancellation_reason, test_minutes)
   select uid, v_owner, data ->> 'student', data ->> 'instructor', data ->> 'date',
     (data ->> 'start_minutes')::integer, (data ->> 'duration_minutes')::integer, data ->> 'type',
-    data ->> 'pickup_location', data ->> 'status', data ->> 'cancellation_reason'
+    data ->> 'pickup_location', data ->> 'status', data ->> 'cancellation_reason',
+    (data ->> 'test_minutes')::integer
   from pg_temp.shown_lessons
   on conflict (uid) do update set
     student_uid = excluded.student_uid, instructor_uid = excluded.instructor_uid, date = excluded.date,
     start_minutes = excluded.start_minutes, duration_minutes = excluded.duration_minutes,
     type = excluded.type, pickup_location = excluded.pickup_location, status = excluded.status,
-    cancellation_reason = excluded.cancellation_reason
+    cancellation_reason = excluded.cancellation_reason, test_minutes = excluded.test_minutes
   where t.owner_id = excluded.owner_id;
 
   delete from public.lesson_recaps where owner_id = v_owner;
@@ -870,7 +903,7 @@ update public.diary_heads set published_seq = 0 where space = 'live' and publish
 drop function if exists public.claim_lesson_requests(uuid, text, bigint);
 
 -- p_actions: what the device knows how to do. Versions of the app from before it was added don't send
--- it, and would take anything that isn't a booking for a move.
+-- it, and would take anything that isn't a booking for a move. 'test_time' means it keeps test times.
 create or replace function public.claim_lesson_requests(
   p_owner uuid, p_device text, p_cursor bigint, p_actions text[] default array['book', 'move']
 )
@@ -888,6 +921,7 @@ begin
   return query
     update lesson_requests set claimed_by = p_device, claimed_at = now()
     where owner_id = v_owner and status = 'pending' and action = any(p_actions)
+      and (test_minutes is null or 'test_time' = any(p_actions))
       and (claimed_by is null or claimed_by = p_device or claimed_at < now() - interval '10 minutes')
     returning *;
 end $$;

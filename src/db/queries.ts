@@ -278,7 +278,7 @@ export async function deleteStudent(db: SQLiteDatabase, id: number): Promise<voi
 const LESSON_SELECT = `
   SELECT l.id, l.student_id AS studentId, l.instructor_id AS instructorId, l.date,
          l.start_minutes AS startMinutes, l.duration_minutes AS durationMinutes,
-         l.type, l.pickup_location AS pickupLocation, l.notes, l.status,
+         l.test_minutes AS testMinutes, l.type, l.pickup_location AS pickupLocation, l.notes, l.status,
          l.cancellation_reason AS cancellationReason,
          s.first_name AS studentFirstName, s.last_name AS studentLastName,
          i.name AS instructorName, i.color AS instructorColor
@@ -332,10 +332,20 @@ export function listUpcomingLessonsForStudent(
   );
 }
 
+/** Each pupil's next booked driving test, by pupil. */
+export async function listNextTests(db: SQLiteDatabase, today: string): Promise<Map<number, LessonListItem>> {
+  const rows = await db.getAllAsync<LessonListItem>(
+    `${LESSON_SELECT} WHERE l.type = 'driving_test' AND l.status = 'scheduled' AND l.date >= ?
+     ORDER BY l.date DESC, l.start_minutes DESC`,
+    today
+  );
+  return new Map(rows.map((lesson) => [lesson.studentId, lesson]));
+}
+
 export function getLesson(db: SQLiteDatabase, id: number): Promise<Lesson | null> {
   return db.getFirstAsync<Lesson>(
     `SELECT id, student_id AS studentId, instructor_id AS instructorId, date,
-            start_minutes AS startMinutes, duration_minutes AS durationMinutes,
+            start_minutes AS startMinutes, duration_minutes AS durationMinutes, test_minutes AS testMinutes,
             type, pickup_location AS pickupLocation, notes, status,
             cancellation_reason AS cancellationReason
      FROM lessons WHERE id = ?`,
@@ -349,6 +359,7 @@ export interface LessonInput {
   date: string;
   startMinutes: number;
   durationMinutes: number;
+  testMinutes?: number | null;
   type: LessonType;
   pickupLocation?: string | null;
   notes?: string | null;
@@ -360,13 +371,14 @@ export interface LessonInput {
 
 export async function createLesson(db: SQLiteDatabase, input: LessonInput): Promise<number> {
   const result = await db.runAsync(
-    `INSERT INTO lessons (student_id, instructor_id, date, start_minutes, duration_minutes, type, pickup_location, notes, status, cancellation_reason, uid)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lessons (student_id, instructor_id, date, start_minutes, duration_minutes, test_minutes, type, pickup_location, notes, status, cancellation_reason, uid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.studentId,
     input.instructorId,
     input.date,
     input.startMinutes,
     input.durationMinutes,
+    input.testMinutes ?? null,
     input.type,
     input.pickupLocation ?? null,
     input.notes ?? null,
@@ -386,6 +398,7 @@ export function updateLesson(db: SQLiteDatabase, original: Lesson, input: Lesson
       ['date', input.date, original.date],
       ['start_minutes', input.startMinutes, original.startMinutes],
       ['duration_minutes', input.durationMinutes, original.durationMinutes],
+      ['test_minutes', input.testMinutes ?? null, original.testMinutes],
     ],
     [['type', input.type, original.type]],
     [['pickup_location', input.pickupLocation ?? null, original.pickupLocation]],
@@ -397,22 +410,36 @@ export function updateLesson(db: SQLiteDatabase, original: Lesson, input: Lesson
   ]);
 }
 
+/** A driving test's own time moves along with the lesson. */
 export async function moveLesson(
   db: SQLiteDatabase,
   id: number,
   date: string,
   startMinutes: number
 ): Promise<void> {
-  await db.runAsync('UPDATE lessons SET date = ?, start_minutes = ? WHERE id = ?', date, startMinutes, id);
+  await db.runAsync(
+    'UPDATE lessons SET date = ?, test_minutes = test_minutes + ? - start_minutes, start_minutes = ? WHERE id = ?',
+    date,
+    startMinutes,
+    startMinutes,
+    id
+  );
 }
 
 export async function setLessonDetails(
   db: SQLiteDatabase,
   id: number,
   durationMinutes: number,
-  type: LessonType
+  type: LessonType,
+  testMinutes: number | null
 ): Promise<void> {
-  await db.runAsync('UPDATE lessons SET duration_minutes = ?, type = ? WHERE id = ?', durationMinutes, type, id);
+  await db.runAsync(
+    'UPDATE lessons SET duration_minutes = ?, type = ?, test_minutes = ? WHERE id = ?',
+    durationMinutes,
+    type,
+    testMinutes,
+    id
+  );
 }
 
 export async function setLessonStatus(

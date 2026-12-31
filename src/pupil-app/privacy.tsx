@@ -16,7 +16,7 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: 'What this site shows you',
     body: [
-      'Everything your driving school holds about you as a pupil: your name and contact details, pickup address, date of birth, licence number, the email address you sign in with, your booked and past lessons (date, time, type, pickup point, and whether one was cancelled), your progress through the driving syllabus, the notes your instructor writes for you after a lesson, your mock test results, and your theory and practical test dates and centre.',
+      'Everything your driving school holds about you as a pupil: your name and contact details, pickup address, date of birth, licence number, the email address you sign in with, your booked and past lessons (date, time, test time, type, pickup point, and whether one was cancelled), your progress through the driving syllabus, the notes your instructor writes for you after a lesson, your mock test results, and your theory and practical test dates and centre.',
       'When you practise for your theory test here, your scores and the questions you got wrong are saved to your record too.',
       'The only things not shown are your instructor’s own diary and the private working notes they keep for themselves.',
     ],

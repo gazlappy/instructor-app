@@ -28,6 +28,7 @@ export interface PupilLesson {
   date: string;
   start_minutes: number;
   duration_minutes: number;
+  test_minutes: number | null;
   type: string;
   pickup_location: string | null;
   status: string;
@@ -99,7 +100,7 @@ export async function loadPupilData(email: string): Promise<PupilData | null> {
     supabase.from('instructors').select('uid, name').eq('owner_id', student.owner_id),
     supabase
       .from('lessons')
-      .select('uid, date, start_minutes, duration_minutes, type, pickup_location, status, cancellation_reason')
+      .select('uid, date, start_minutes, duration_minutes, test_minutes, type, pickup_location, status, cancellation_reason')
       .eq('student_uid', student.uid)
       .order('date')
       .order('start_minutes'),

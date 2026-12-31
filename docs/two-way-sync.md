@@ -82,5 +82,5 @@ Merging one record that arrived, per group of fields (a lesson's date, start and
 ## Adding a synced column
 
 Add it to `TABLES` in `records.ts` in the same release as its migration, and have the migration fill it from
-`sync_records.data` for rows that have a mark in `sync_changes`: a device that updates later may already have
-been sent the values. Unmarked rows fill themselves in.
+`sync_records.data`, with the table's update trigger dropped meanwhile (`ensureChangeTracking` puts it back): a
+device that updates later may already have been sent the values. See `migrateToV11`.

@@ -123,7 +123,8 @@ Auth: the header `x-api-key: <key>` on every request. Nothing else is needed.
 
 Anything else — a blocked column, alias, cast, embedded table or `and`/`or` group — gets a 400
 that lists the allowed columns. Dates are text
-`YYYY-MM-DD`; times are minutes past midnight (`start_minutes`, `duration_minutes`).
+`YYYY-MM-DD`; times are minutes past midnight (`start_minutes`, and `test_minutes`, when a driving test
+itself starts); `duration_minutes` is a length.
 
 ```http
 # Lessons for January 2027, in diary order
@@ -154,6 +155,12 @@ GET /pupil_theory_attempts?student_uid=eq.<uid>&order=taken_at.desc
 POST /lesson_requests
 {"action": "book", "student_uid": "<uid>", "date": "2027-01-12", "start_time": "14:30", "duration_minutes": 60}
 
+# Book a driving test. test_time is when the test itself starts, often an odd time such as 09:07: never
+# round it. Leave out start_time and duration_minutes and the booking starts an hour before the test and
+# lasts two hours (here 08:07 to 10:07), which is how Bob does it. Working hours don't apply.
+POST /lesson_requests
+{"action": "book", "student_uid": "<uid>", "date": "2027-02-16", "type": "driving_test", "test_time": "09:07"}
+
 # Add a lesson that has already happened, up to five years back. It goes in as completed. The rest is
 # as for book, except that working hours don't matter and the pupil may have passed. It is rejected if
 # the diary already has a lesson then, so check /lessons first. book is only for the future.
@@ -173,9 +180,12 @@ POST /lesson_requests
 {"action": "complete", "lesson_uid": "<uid>"}
 {"action": "no_show", "lesson_uid": "<uid>", "reason": "Not at the pickup point"}
 
-# Change a scheduled lesson's length, type or both. Use move for its date or time.
+# Change a scheduled lesson's length, type or test time (one or more). Use move for its date or start.
+# A test time must fall within the lesson, and moves along with it: if a test was booked to start at the
+# test time itself, move the lesson an hour earlier, wait for that to be applied, then set test_time.
 POST /lesson_requests
 {"action": "edit", "lesson_uid": "<uid>", "duration_minutes": 90, "type": "mock_test"}
+{"action": "edit", "lesson_uid": "<uid>", "type": "driving_test", "test_time": "09:07"}
 
 # What became of it
 GET /lesson_requests?id=eq.<id>&select=status,message

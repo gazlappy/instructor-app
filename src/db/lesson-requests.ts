@@ -14,6 +14,7 @@ import { addNotice } from './sync/notices';
 import { type Lesson, LESSON_TYPE_LABELS, type LessonType } from './types';
 
 import { formatDateUK, formatMinutes, shortDayTitle, todayKey } from '@/lib/dates';
+import { isWithinLesson } from '@/lib/test-time';
 
 /** Everything this version can carry out: the cloud hands over nothing else. */
 export const REQUEST_ACTIONS = ['book', 'record', 'move', 'cancel', 'complete', 'no_show', 'edit'] as const;
@@ -27,6 +28,8 @@ export interface LessonRequest {
   start_minutes: number;
   duration_minutes: number | null;
   type: LessonType | null;
+  /** When a driving test itself starts. */
+  test_minutes: number | null;
   reason: string | null;
   from_date: string | null;
   from_start_minutes: number | null;
@@ -60,7 +63,8 @@ function alreadyDone(request: LessonRequest, lesson: Lesson): boolean {
     case 'edit':
       return (
         lesson.durationMinutes === (request.duration_minutes ?? lesson.durationMinutes) &&
-        lesson.type === (request.type ?? lesson.type)
+        lesson.type === (request.type ?? lesson.type) &&
+        lesson.testMinutes === (request.test_minutes ?? lesson.testMinutes)
       );
     default:
       return lesson.status === NEW_STATUS[request.action];
@@ -123,7 +127,10 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
     if (!started) return reject('That time has not passed yet.');
   } else if (request.action !== 'edit') {
     if (started) return reject('That time has already passed.');
-    if (request.start_minutes < settings.dayStartMinutes || request.start_minutes > settings.dayEndMinutes) {
+    // The time of a driving test isn't the instructor's to choose.
+    const outOfHours =
+      request.start_minutes < settings.dayStartMinutes || request.start_minutes > settings.dayEndMinutes;
+    if (outOfHours && request.test_minutes === null) {
       return reject(
         `Lessons start between ${clock(settings.dayStartMinutes)} and ${clock(settings.dayEndMinutes)}.`
       );
@@ -144,12 +151,23 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
     : [];
   if (clashes.length > 0) return reject('That time clashes with something else in the diary.');
 
+  const type = request.type ?? lesson?.type ?? settings.defaultLessonType;
+  const testMinutes = type === 'driving_test' ? (request.test_minutes ?? lesson?.testMinutes ?? null) : null;
+  if (
+    request.action !== 'move' &&
+    testMinutes !== null &&
+    !isWithinLesson(testMinutes, slot.startMinutes, slot.durationMinutes)
+  ) {
+    return reject(`The test time, ${clock(testMinutes)}, would be outside the lesson.`);
+  }
+  const testNote = testMinutes === null ? '' : `, test at ${clock(testMinutes)}`;
+
   if (lesson && request.action === 'edit') {
-    const type = request.type ?? lesson.type;
-    await setLessonDetails(db, lesson.id, slot.durationMinutes, type);
+    await setLessonDetails(db, lesson.id, slot.durationMinutes, type, testMinutes);
     const changes = [
       slot.durationMinutes !== lesson.durationMinutes && `${lesson.durationMinutes} to ${slot.durationMinutes} min`,
       type !== lesson.type && `${LESSON_TYPE_LABELS[lesson.type]} to ${LESSON_TYPE_LABELS[type]}`,
+      testMinutes !== null && testMinutes !== lesson.testMinutes && `test at ${clock(testMinutes)}`,
     ].filter(Boolean);
     await tell(`Changed ${name}, ${when}: ${changes.join(', ')}`);
   } else if (lesson) {
@@ -159,11 +177,12 @@ export async function applyLessonRequest(db: SQLiteDatabase, request: LessonRequ
     await createLesson(db, {
       ...slot,
       uid: request.lesson_uid,
-      type: request.type ?? settings.defaultLessonType,
+      type,
+      testMinutes,
       pickupLocation: request.action === 'record' ? null : student.pickupAddress,
       status: request.action === 'record' ? 'completed' : 'scheduled',
     });
-    await tell(`${request.action === 'record' ? 'Added past lesson:' : 'Booked'} ${name}, ${when} (${slot.durationMinutes} min)`);
+    await tell(`${request.action === 'record' ? 'Added past lesson:' : 'Booked'} ${name}, ${when} (${slot.durationMinutes} min${testNote})`);
   }
   return { status: 'applied', message: null };
 }

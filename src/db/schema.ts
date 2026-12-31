@@ -72,6 +72,7 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     migrateToV8,
     migrateToV9,
     migrateToV10,
+    migrateToV11,
   ];
   for (let v = version; v < migrations.length; v++) {
     await migrations[v](db);
@@ -93,7 +94,10 @@ export async function migrateDb(db: SQLiteDatabase): Promise<void> {
     ['topic', 'TEXT'],
     ['wrong_json', 'TEXT'],
   ]);
-  await ensureColumns(db, 'lessons', [['cancellation_reason', 'TEXT']]);
+  await ensureColumns(db, 'lessons', [
+    ['cancellation_reason', 'TEXT'],
+    ['test_minutes', 'INTEGER'],
+  ]);
   await ensureSyncIds(db);
   await ensureColumns(db, 'students', [
     ['date_of_birth', 'TEXT'],
@@ -420,6 +424,19 @@ async function ensureChangeTracking(db: SQLiteDatabase): Promise<void> {
 
 /** Two-way sync. */
 async function migrateToV10(db: SQLiteDatabase): Promise<void> {
+  await ensureChangeTracking(db);
+}
+
+/** When the test itself starts, for a driving test booked with a lesson before it. */
+async function migrateToV11(db: SQLiteDatabase): Promise<void> {
+  await ensureColumns(db, 'lessons', [['test_minutes', 'INTEGER']]);
+  // Already sent by a device that updated first. Filling it in is no change of this device's, and must not
+  // make one that is waiting look newer, so the trigger is away meanwhile.
+  const sent = `(SELECT data ->> 'test_minutes' FROM sync_records r WHERE r.kind = 'lesson' AND r.uid = lessons.uid)`;
+  await db.execAsync(`
+    DROP TRIGGER IF EXISTS sync_lessons_update;
+    UPDATE lessons SET test_minutes = ${sent} WHERE ${sent} IS NOT NULL;
+  `);
   await ensureChangeTracking(db);
 }
 
